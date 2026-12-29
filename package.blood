@@ -1,0 +1,9 @@
+Package {
+    name: "blood_dds"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "blood_cdr", source: .Git { url: "file:///mnt/d/TI/git/blood-cdr", branch: "main" } }
+        Dep { name: "blood_rtps", source: .Git { url: "file:///mnt/d/TI/git/blood-rtps", branch: "main" } }
+        Dep { name: "blood_udp", source: .Git { url: "file:///mnt/d/TI/git/blood-udp", branch: "main" } }
+    ]
+}

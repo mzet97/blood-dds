@@ -1,0 +1,8 @@
+Package {
+    name: "blood_dds_examples"
+    version: "0.1.0"
+    entry: "blood_dds_examples.main"
+    deps: [
+        Dep { name: "blood_dds", source: .Path { path: ".." } }
+    ]
+}

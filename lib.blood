@@ -1,0 +1,18 @@
+namespace blood_dds
+
+/// One line from each dependency: proves the package graph resolves end to end.
+pub fn greet() -> str {
+    let s = blood_cdr.greet()
+    s.push(blood_rtps.greet())
+    s.push(blood_udp.greet())
+    s.push("hello from blood_dds\n")
+    s
+}
+
+test "greets through every dependency" {
+    let text = greet()
+    assert text.contains("hello from blood_cdr")
+    assert text.contains("hello from blood_rtps")
+    assert text.contains("hello from blood_udp")
+    assert text.contains("hello from blood_dds")
+}
