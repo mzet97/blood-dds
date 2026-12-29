@@ -21,7 +21,7 @@ Lock {
       url: "file:///mnt/d/TI/git/blood-udp"
       version: "0.1.0"
       ref: "refs/heads/main"
-      commit: "9eca8fdb867da334d2f9b5f126fdefbebda31f68"
+      commit: "080a2fd84d87b2e71df8c628088d571bb3aadba9"
       hash: "blake3:7ab6f6fec2cfe6c9c7053c036e51bbfd9023a2da2ab7c8d2ede8192d7a0865b4"
     }
   ]

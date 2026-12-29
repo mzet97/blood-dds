@@ -1,0 +1,199 @@
+# Environment
+
+Verified platform facts for BloodDDS. Every line below was observed by a compiled probe or a
+recorded command; nothing is assumed. Re-run the probes with the commands at the end to
+reproduce them on another machine.
+
+## Host and toolchain
+
+| Item | Observed value |
+|---|---|
+| Host OS | Windows 11 build 26300, x64 |
+| Execution environment | WSL2, distro `Ubuntu`, kernel `6.18.33.2-microsoft-standard-WSL2`, `x86_64` |
+| Distro | Ubuntu 24.04.4 LTS (noble), user `zet` (uid 1000), `sudo` available |
+| CPU | AMD Ryzen 9 5900X 12-Core, flags include `avx2` → x86-64-v3 baseline met |
+| Network mode | WSL2 **mirrored**: `eth0` = `192.168.1.11/24` (LAN address), `lo` = `127.0.0.1`; `ip route` default via `192.168.1.1 dev eth0` |
+| Clang | `Ubuntu clang version 18.1.3 (1ubuntu1)` at `/usr/bin/clang` (Blood needs 16+) |
+| Linker | `lld`/`ld.lld` installed with `apt-get install lld` (Ubuntu 24.04 package) |
+| C toolchain | gcc, cmake 3.28.3, make, ninja, pkg-config, binutils (`readelf`) — preinstalled |
+| Rust (external peers only) | `cargo 1.100.0`, rustup, stable toolchain — preinstalled under `~/.cargo` |
+| tshark (external observer) | `TShark (Wireshark) 4.2.2` installed with `apt-get install tshark` |
+| Blood | `blood 0.0.26 (#9278c48e, store vintage #33f2e756)` |
+| Blood artifact | `blood-0.0.26-linux-x86_64.tar.gz` from the v0.0.26 GitHub release, SHA-256 `48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6` verified with `sha256sum -c` |
+| Blood install scope | user only: extracted to `~/.local/opt/blood-0.0.26`, `blood` and `blood-dev` symlinked into `~/.local/bin` (already on `PATH`) |
+| Blood cache | `~/.cache/blood` (default, outside the projects) |
+| Compiler binary deps | `readelf -d blood` → `libm.so.6`, `libdl.so.2`, `libpthread.so.0`, `libc.so.6` only |
+
+The Windows-native Blood 0.0.25 install on the same host is left untouched; Windows runs are a
+separate portability check planned for M6.
+
+### Toolchain pin
+
+Every package pins the compiler in its root `workspace.blood`:
+
+```blood
+Workspace {
+    members: [".", "examples"]
+    toolchain: "0.0.26"
+}
+```
+
+`toolchain` is a root-only field: putting it in a member `package.blood` is refused with
+`field 'toolchain' is root-only and must be declared in workspace.blood`. With the pinned
+version already on `PATH`, no download happens (`BLOOD_TOOLCHAIN_AUTO=1` only silences the
+"download a missing version?" question; it was never needed here).
+
+## Package layout (validated with a scratch repository)
+
+- Each repository has the library at the root (`package.blood` with `name` and `version`) and a
+  `workspace.blood` whose members are `"."` and `"examples"`. The `examples` package depends on
+  the library with `Dep { name: "blood_udp", source: .Path { path: ".." } }`.
+- A `.Path` dependency must resolve to a workspace member: an `examples/` folder that points at
+  `..` **without** a workspace is refused (`does not resolve to a workspace member; declare both
+  packages in a workspace at their common ancestor`).
+- Only `main` (or `<ns>.main`) may carry `needs` as a binary entry, so every example program
+  lives in its own namespace (`examples/probes/<name>.blood`).
+- Consumers add a released package with
+  `blood pkg add github:owner/repo@vX.Y.Z --name package_name` (`--name` is required because
+  repository names use dashes and package names underscores; without it: `package name
+  mismatch: expected 'repo', but fetched package.blood declares 'package'`). The fetch copies the
+  root package only; `examples/` and `workspace.blood` content are not consumed.
+- Between the sibling repositories during development, `blood_dds` depends on `blood_cdr`,
+  `blood_rtps` and `blood_udp` through `Dep { name, source: .Git { url: "file:///mnt/d/TI/git/<repo>", branch: "main" } }`.
+  `blood pkg lock` pins the commit; `blood pkg update <name>` moves the pin after a commit in the
+  library repository. `file://` sources need no credential; `github:` sources of public
+  repositories clone anonymously (a private or missing repository asks for credentials).
+- `package.lock` records `name`, `url`, `version`, `ref`, `commit` and a `blake3:` content hash.
+
+## Ecosystem check (why the packages exist)
+
+```
+$ blood pkg search udp        → no first-party packages match 'udp'
+$ blood pkg search rtps       → no first-party packages match 'rtps'
+$ blood pkg search cdr        → no first-party packages match 'cdr'
+$ blood pkg search dds        → no first-party packages match 'dds'
+$ blood pkg search serializ   → no first-party packages match 'serializ'
+```
+
+Relevant std surface (`blood map --sig`): `std.sys.bind_udp`, `std.sys.dial_udp`,
+`std.sys.Net.send_to/recv_from/set_nonblocking/local_port/local_addrs/join_multicast_v4/
+close_quiet`, `std.sys.Poll` (with `Poll.wait_timers` and `std.sys.TimerHeap`),
+`std.sys.Clock` (`now`, `wall`, `sleep`; layers `Live`, `Fixed`, `Test`), `std.crypto.md5`.
+
+## Platform probes (compiled, executed)
+
+Sources: [`blood-udp/examples/probes`](https://github.com/mzet97/blood-udp). Each probe is a
+native binary built with `blood build`; each prints one line per check and exits `1` when an
+expectation fails. Outputs below are verbatim from the M0 run.
+
+### Bytes, integers, hash, environment — `probe_bytes` (exit 0)
+
+```
+bytes push_u32_le=true push_u16_be=true len=6
+bytes put_u32_be=true
+ints narrow=true sign_extend=true widen=true swap_bytes=true
+ints shift_and_arith=true
+md5 abc=900150983cd24fb0d6963f7d28e17f72 ok=true
+env HOME_set=true
+```
+
+`std.bytes.Bytes` writes little- and big-endian 16/32-bit values in place; `to_u8`/`to_i8` keep
+the low byte and `to_i32` sign-extends a signed source; `swap_bytes`, shifts and arithmetic
+shifts behave as documented; `std.crypto.md5` matches the RFC 1321 vector for `abc`;
+`std.sys.Env.var` reads the environment.
+
+### Clock — `probe_clock` (exit 0)
+
+```
+clock monotonic=true delta_ns=5073672 after_sleep_ms=5
+clock wall_ns=1798582946253753124
+```
+
+`std.sys.Clock.now()` is monotonic in nanoseconds (deadline clock); `std.sys.Clock.wall()`
+gives the wall-clock timestamp for sample `source_timestamp`. A 5 ms `Clock.sleep` measured
+5.07 ms.
+
+### UDP loopback — `probe_udp` (exit 0, three consecutive runs identical)
+
+```
+udp bind_ephemeral=true port_a=46099 port_b=46997
+udp oversize_datagram=other:90 buffer_untouched=true emsgsize=90 oversize_consumed=true
+udp recv appends_at_end=true len=true peer_addr_and_port=true data=30313233343536373839
+udp empty_datagram_len=0 valid=true
+```
+
+- `bind_udp` with port `0` yields distinct ephemeral ports; `Net.local_port` reads them.
+- **Truncation:** `recv_from(fd, buf, 8)` on a 10-byte datagram fails with `EMSGSIZE`
+  (`IoKind.Other`, code 90) and leaves `buf` untouched — and the **datagram is consumed**
+  (the following receive on a non-blocking socket fails `WouldBlock`). Consequence for the
+  transport: the receive buffer is always sized to the maximum datagram (65536 bytes); a
+  datagram above the configured `max_message_size` is dropped, never truncated into a sample.
+- `recv_from` **appends at the end** of `into`; `DatagramInfo.len` is the datagram length and
+  `DatagramInfo.addr` carries the sender address and port.
+- A zero-length datagram is valid (`len == 0`), not end of stream.
+- **Loopback delivery is not synchronous with `send_to`:** a blocking `recv_from` immediately
+  after `send_to` on the same host failed with `EAGAIN` in one run. The transport always waits
+  for readiness (`Poll`) and treats `WouldBlock` as "nothing yet".
+
+### Non-blocking receive and readiness — `probe_nonblocking` (exit 0)
+
+```
+nonblocking recv_without_data_would_block=true
+poll timeout_events=0 waited_ns=50141313 requested_ns=50000000
+poll after_send events=1 readable=true token=1 recv_len=4 data=70696e67
+```
+
+`set_nonblocking(fd, true)` makes an empty receive fail `IoKind.WouldBlock`; `Poll.register_fd`
+takes a borrowed descriptor (`Fd.borrow`, the linear `Fd` stays owned by the caller); `Poll.wait`
+honours a 50 ms timeout (measured 50.14 ms) and reports readability with the registered token.
+
+### Multicast and port sharing — `probe_multicast` (exit 0; reports, does not assert)
+
+```
+multicast bind_port_7400=ok
+multicast second_bind_same_port=other:98
+multicast join_interface_loopback=ok
+multicast local_addr=127.0.0.1
+multicast local_addr=10.255.255.254
+multicast local_addr=192.168.1.11
+multicast local_addr=172.20.0.1
+... (docker bridges 172.17–172.24.0.1)
+multicast join_interface_10.255.255.254=other:98
+multicast join_interface_192.168.1.11=ok
+multicast join_interface_172.20.0.1=ok
+...
+multicast received_from=127.0.0.1:43707 len=5 data=6d63617374
+```
+
+- `join_multicast_v4` is **implemented** on Linux (the `_`-prefixed parameters in the signature
+  are not a stub here): joining `239.255.0.1` succeeded on `lo` and on the LAN address
+  `192.168.1.11`.
+- **Port sharing is not available:** a second `bind_udp` on the same port fails `EADDRINUSE`
+  (code 98); `bind_udp` exposes no `SO_REUSEADDR`/`SO_REUSEPORT`. Two participants on one host
+  therefore need distinct ports (the RTPS participant index `P` already gives each its own
+  unicast ports; the shared multicast port can be bound by only one socket per process group).
+- **Same-host multicast delivery works:** a datagram sent to `239.255.0.1:7400` was received by
+  the socket that joined on the loopback interface (IP multicast loop). Cross-host multicast in
+  this WSL2 mirrored mode is **not yet verified** (planned for the two-machine test in M6).
+
+### Binary independence
+
+`readelf -d` on every probe binary lists `libc.so.6` as the only `NEEDED` entry (no RPATH/RUNPATH).
+
+## Build performance on `/mnt/d` (drvfs)
+
+`blood check && blood lint && blood test && blood build` per package took 1.6–2.3 s on the
+Windows drive mounted in WSL; acceptable, so the repositories stay in `D:\TI\git` as decided.
+
+## Reproduce
+
+```sh
+export PATH="$HOME/.local/bin:$PATH"
+cd /mnt/d/TI/git/blood-udp
+for p in bytes clock udp nonblocking multicast; do
+  blood build "blood_udp_examples.probe_$p.main" -o "/tmp/probe_$p" && "/tmp/probe_$p"
+done
+```
+
+Run each probe under `timeout` the first time on a new platform: a blocking receive with nothing
+to read never returns.
