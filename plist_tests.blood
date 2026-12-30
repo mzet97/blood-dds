@@ -1,0 +1,119 @@
+// QoS compatibility (DDS 1.4 § 2.2.3) and the parameter lists the discovery data is made of.
+// Vectors are written by hand from RTPS 2.5 § 9.6.4; none is produced by the encoder under test.
+
+fn guid(n: u8) -> blood_rtps.Guid {
+    blood_rtps.Guid {
+        prefix: blood_rtps.GuidPrefix.of([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, n]),
+        entity_id: blood_rtps.EntityId { key: [0, 0, 1], kind: blood_rtps.BUILTIN_PARTICIPANT },
+    }
+}
+
+fn lab_locator() -> blood_rtps.Locator {
+    blood_rtps.Locator.udp4(10, 255, 255, 254, 16662)
+}
+
+fn is_some_str(v: Option<str>, s: str) -> bool {
+    match v {
+        .Some(x) => x == s,
+        .None => false,
+    }
+}
+
+test "a RELIABLE writer serves a BEST_EFFORT reader; a BEST_EFFORT writer does not serve a RELIABLE one; durability the same way" {
+    let be = blood_dds.Qos.best_effort()
+    let rel = blood_dds.Qos.reliable()
+    let tl = blood_dds.Qos.transient_local()
+    assert blood_dds.Qos.compatible(rel, be).is_ok()
+    assert blood_dds.Qos.compatible(rel, rel).is_ok()
+    assert blood_dds.Qos.compatible(be, be).is_ok()
+    assert blood_dds.Qos.compatible(tl, tl).is_ok()
+    assert blood_dds.Qos.compatible(tl, rel).is_ok()
+    match blood_dds.Qos.compatible(be, rel) {
+        .Err(msg) => assert msg == "ReliabilityQosPolicy: the writer offers BEST_EFFORT and the reader requests RELIABLE",
+        .Ok(_) => assert false,
+    }
+    match blood_dds.Qos.compatible(rel, tl) {
+        .Err(msg) => assert msg == "DurabilityQosPolicy: the writer offers VOLATILE and the reader requests TRANSIENT_LOCAL",
+        .Ok(_) => assert false,
+    }
+    // The policy that is not supported is named when it is requested.
+    match blood_dds.Qos.with_depth(rel, 0) {
+        .Err(msg) => assert msg == "HistoryQosPolicy: depth must be at least 1",
+        .Ok(_) => assert false,
+    }
+    let deep = blood_dds.Qos.with_depth(rel, 8).unwrap_or(rel)
+    assert deep.depth == 8 && deep.reliable
+    // The wire values.
+    assert blood_dds.Qos.reliability_kind(rel) == 1 && blood_dds.Qos.reliability_kind(be) == 0
+    assert blood_dds.Qos.durability_kind(tl) == 1 && blood_dds.Qos.durability_kind(rel) == 0
+    assert blood_dds.Qos.text(tl) == "reliability RELIABLE durability TRANSIENT_LOCAL history KEEP_LAST 1"
+}
+
+test "every kind of parameter value round trips through a CDR_LE payload" {
+    let params: Vec<blood_rtps.Parameter> = [
+        blood_dds.p_guid(blood_rtps.PID_PARTICIPANT_GUID, guid(12)),
+        blood_dds.p_u32(blood_rtps.PID_BUILTIN_ENDPOINT_SET, 0x3f),
+        blood_dds.p_locator(blood_rtps.PID_METATRAFFIC_UNICAST_LOCATOR, lab_locator()),
+        blood_dds.p_duration(blood_rtps.PID_PARTICIPANT_LEASE_DURATION, 20, 0),
+        blood_dds.p_u32(blood_rtps.PID_DOMAIN_ID, 37),
+        blood_dds.p_text(blood_rtps.PID_TOPIC_NAME, "InteropTestMessage"),
+        blood_dds.p_policy(blood_rtps.PID_RELIABILITY, 1, 0, 100000000),
+    ]
+    let bytes = blood_dds.cdr_le_parameters(params)?
+    // Encapsulation, then the list on four-octet boundaries: 4 + 20 + 8 + 28 + 12 + 8 + 28 + 16 + 4
+    // (an 18-octet string with its length and NUL is 23, padded to 28).
+    assert bytes.len() == 128
+    let stats = blood_rtps.ParseStats.new()
+    let back: Vec<blood_rtps.Parameter> = blood_dds.payload_parameters(bytes.view_of(), mut stats).unwrap_or([])
+    assert back.len() == 7
+    assert blood_dds.parameter_guid(back, blood_rtps.PID_PARTICIPANT_GUID) == .Some(guid(12))
+    assert blood_dds.parameter_u32(back, blood_rtps.PID_BUILTIN_ENDPOINT_SET) == .Some(0x3f)
+    assert blood_dds.parameter_locator(back, blood_rtps.PID_METATRAFFIC_UNICAST_LOCATOR) == .Some(lab_locator())
+    assert blood_dds.parameter_u32(back, blood_rtps.PID_DOMAIN_ID) == .Some(37)
+    assert is_some_str(blood_dds.parameter_text(back, blood_rtps.PID_TOPIC_NAME), "InteropTestMessage")
+    match blood_dds.parameter_duration(back, blood_rtps.PID_PARTICIPANT_LEASE_DURATION) {
+        .Some(d) => {
+            let (s, f) = d
+            assert s == 20 && f == 0
+        },
+        .None => assert false,
+    }
+    let policy = blood_dds.parameter_bytes(back, blood_rtps.PID_RELIABILITY) ?? []
+    // kind RELIABLE, max_blocking_time 100 ms as seconds 0 and fraction 100000000.
+    assert policy.len() == 12 && policy[0] == 1 && policy[4] == 0 && policy[7] == 0 && policy[8] == 0 && policy[9] == 0xe1 && policy[10] == 0xf5 && policy[11] == 0x05
+    assert blood_dds.parameter_locators(back, blood_rtps.PID_METATRAFFIC_UNICAST_LOCATOR).len() == 1
+    assert blood_dds.parameter_guid(back, blood_rtps.PID_ENDPOINT_GUID) == Option<blood_rtps.Guid>.None
+}
+
+test "a hand-built SPDP payload decodes as the specification writes it" {
+    // CDR_LE encapsulation; PID_PARTICIPANT_GUID 0x0050 with the participant GUID;
+    // PID_BUILTIN_ENDPOINT_SET 0x0058 = 0x3f; PID_METATRAFFIC_UNICAST_LOCATOR 0x0032 with
+    // udp/10.255.255.254:16662; PID_PARTICIPANT_LEASE_DURATION 0x0002 = 20 s; PID_SENTINEL.
+    let v: [u8; 76] = [
+        0x00, 0x01, 0x00, 0x00,
+        0x50, 0x00, 0x10, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x00, 0x00, 0x01, 0xc1,
+        0x58, 0x00, 0x04, 0x00, 0x3f, 0x00, 0x00, 0x00,
+        0x32, 0x00, 0x18, 0x00, 0x01, 0x00, 0x00, 0x00, 0x16, 0x41, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0a, 0xff, 0xff, 0xfe,
+        0x02, 0x00, 0x08, 0x00, 0x14, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00,
+    ]
+    let stats = blood_rtps.ParseStats.new()
+    let params = blood_dds.payload_parameters(v, mut stats).unwrap_or([])
+    assert params.len() == 4
+    assert blood_dds.parameter_guid(params, blood_rtps.PID_PARTICIPANT_GUID) == .Some(guid(12))
+    assert blood_dds.parameter_u32(params, blood_rtps.PID_BUILTIN_ENDPOINT_SET) == .Some(0x3f)
+    assert blood_dds.parameter_locator(params, blood_rtps.PID_METATRAFFIC_UNICAST_LOCATOR) == .Some(lab_locator())
+    assert blood_dds.parameter_text(params, blood_rtps.PID_TOPIC_NAME) == Option<str>.None
+    // A big-endian payload decodes as big-endian; an unknown encapsulation is refused whole.
+    let big: Vec<u8> = Vec.new<u8>()
+    big.push_bytes(b"\x00\x00\x00\x00")
+    blood_rtps.encode_parameters(mut big, false, [blood_dds.p_u32(blood_rtps.PID_DOMAIN_ID, 37)])?
+    let big_params = blood_dds.payload_parameters(big.view_of(), mut stats).unwrap_or([])
+    assert blood_dds.parameter_u32(big_params, blood_rtps.PID_DOMAIN_ID) == .Some(37)
+    let odd: [u8; 8] = [0x00, 0x02, 0x00, 0x00, 0, 0, 0, 0]
+    match blood_dds.payload_parameters(odd, mut stats) {
+        .Err(msg) => assert msg == "unknown encapsulation: 00020000",
+        .Ok(_) => assert false,
+    }
+}

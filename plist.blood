@@ -1,0 +1,193 @@
+namespace blood_dds
+
+// The parameter lists the discovery data is made of (RTPS 2.5 § 9.6.4). Each parameter value is
+// a CDR stream of its own; everything here is little-endian inside, as the CDR_LE
+// encapsulation of the payload announces.
+
+fn u32_bytes(v: u32) -> Vec<u8> {
+    let out: Vec<u8> = Vec.new<u8>()
+    out.push_u32_le(v)
+    out
+}
+
+pub fn p_bytes(id: u16, move value: Vec<u8>) -> blood_rtps.Parameter {
+    blood_rtps.Parameter { id, value }
+}
+
+pub fn p_u32(id: u16, v: u32) -> blood_rtps.Parameter {
+    p_bytes(id, move u32_bytes(v))
+}
+
+pub fn p_i32(id: u16, v: i32) -> blood_rtps.Parameter {
+    p_u32(id, v.to_u32())
+}
+
+/// A duration: seconds and a fraction in units of 2^-32.
+pub fn p_duration(id: u16, seconds: i32, fraction: u32) -> blood_rtps.Parameter {
+    let v = u32_bytes(seconds.to_u32())
+    v.push_u32_le(fraction)
+    p_bytes(id, move v)
+}
+
+/// A GUID_t: its sixteen octets.
+pub fn p_guid(id: u16, g: blood_rtps.Guid) -> blood_rtps.Parameter {
+    let v: Vec<u8> = Vec.new<u8>()
+    v.push_bytes(g.bytes())
+    p_bytes(id, move v)
+}
+
+/// A Locator_t: kind, port and the sixteen address octets.
+pub fn p_locator(id: u16, l: blood_rtps.Locator) -> blood_rtps.Parameter {
+    let v = u32_bytes(l.kind.to_u32())
+    v.push_u32_le(l.port)
+    v.push_bytes(l.address)
+    p_bytes(id, move v)
+}
+
+/// A string<256>: the length with the NUL, the octets, the NUL.
+pub fn p_text(id: u16, s: str) -> blood_rtps.Parameter {
+    let v = u32_bytes((s.len() + 1).to_u32())
+    v.push_str(s)
+    v.push_byte(0)
+    p_bytes(id, move v)
+}
+
+/// A QoS policy of a kind and two 32-bit fields: ReliabilityQosPolicy (kind, max_blocking_time),
+/// DurabilityQosPolicy (kind, service_cleanup_delay), HistoryQosPolicy (kind, depth).
+pub fn p_policy(id: u16, kind: i32, second: u32, third: u32) -> blood_rtps.Parameter {
+    let v = u32_bytes(kind.to_u32())
+    v.push_u32_le(second)
+    v.push_u32_le(third)
+    p_bytes(id, move v)
+}
+
+/// The CDR_LE encapsulation followed by a parameter list ended by the sentinel: the
+/// SerializedPayload of a discovery sample.
+pub fn cdr_le_parameters(params: Vec<blood_rtps.Parameter>) -> Result<Vec<u8>, blood_rtps.Error> {
+    let out: Vec<u8> = Vec.new<u8>()
+    out.push_bytes(b"\x00\x01\x00\x00")
+    let outcome: Result<(), blood_rtps.Error> = try { blood_rtps.encode_parameters(mut out, true, params.view_of())? }
+    match outcome {
+        .Ok(_) => .Ok(out),
+        .Err(e) => .Err(e),
+    }
+}
+
+/// The parameter list of a SerializedPayload, in the byte order its encapsulation announces.
+/// A payload without a known encapsulation is an error; nothing is read from it.
+pub fn payload_parameters(payload: [u8], mut stats: blood_rtps.ParseStats) -> Result<Vec<blood_rtps.Parameter>, str> {
+    if payload.len() < 4 {
+        return .Err("payload shorter than the encapsulation header")
+    }
+    let little = payload[1] == 1
+    let big = payload[1] == 0 && payload[0] == 0
+    if !little && !big {
+        return .Err("unknown encapsulation: ${blood_rtps.hex_text(payload[0..4])}")
+    }
+    let outcome: Result<Vec<blood_rtps.Parameter>, blood_rtps.Error> =
+        blood_rtps.decode_parameter_list(payload[4..], little, mut stats)
+    match outcome {
+        .Ok(p) => .Ok(p),
+        .Err(e) => .Err("$e"),
+    }
+}
+
+/// The value of the first parameter with `id`, as a copy of its octets.
+pub fn parameter_bytes(params: Vec<blood_rtps.Parameter>, id: u16) -> Option<Vec<u8>> {
+    for p in params {
+        if p.id == id {
+            return .Some(p.value.view_of().to_vec())
+        }
+    }
+    .None
+}
+
+fn u32_at(b: Vec<u8>, at: u64) -> Option<u32> {
+    if b.len() < at + 4 {
+        return .None
+    }
+    .Some(b[at].to_u32() | (b[at + 1].to_u32() << 8) | (b[at + 2].to_u32() << 16) | (b[at + 3].to_u32() << 24))
+}
+
+pub fn parameter_u32(params: Vec<blood_rtps.Parameter>, id: u16) -> Option<u32> {
+    match parameter_bytes(params, id) {
+        .Some(b) => u32_at(b, 0),
+        .None => .None,
+    }
+}
+
+pub fn parameter_i32(params: Vec<blood_rtps.Parameter>, id: u16) -> Option<i32> {
+    match parameter_u32(params, id) {
+        .Some(v) => .Some(v.to_i32()),
+        .None => .None,
+    }
+}
+
+pub fn parameter_guid(params: Vec<blood_rtps.Parameter>, id: u16) -> Option<blood_rtps.Guid> {
+    match parameter_bytes(params, id) {
+        .Some(b) => blood_rtps.Guid.from_octets(b.view_of()),
+        .None => .None,
+    }
+}
+
+fn locator_at(b: Vec<u8>) -> Option<blood_rtps.Locator> {
+    if b.len() < 24 {
+        return .None
+    }
+    let kind = u32_at(b, 0) ?? 0
+    let port = u32_at(b, 4) ?? 0
+    let a: [u8; 16] = [
+        b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15],
+        b[16], b[17], b[18], b[19], b[20], b[21], b[22], b[23],
+    ]
+    .Some(blood_rtps.Locator { kind: kind.to_i32(), port, address: a })
+}
+
+/// The first locator with `id`.
+pub fn parameter_locator(params: Vec<blood_rtps.Parameter>, id: u16) -> Option<blood_rtps.Locator> {
+    match parameter_bytes(params, id) {
+        .Some(b) => locator_at(b),
+        .None => .None,
+    }
+}
+
+/// Every locator with `id`, in order.
+pub fn parameter_locators(params: Vec<blood_rtps.Parameter>, id: u16) -> Vec<blood_rtps.Locator> {
+    let out: Vec<blood_rtps.Locator> = Vec.new<blood_rtps.Locator>()
+    for p in params {
+        if p.id == id {
+            match locator_at(p.value) {
+                .Some(l) => out.push(l),
+                .None => (),
+            }
+        }
+    }
+    out
+}
+
+/// A duration as (seconds, fraction).
+pub fn parameter_duration(params: Vec<blood_rtps.Parameter>, id: u16) -> Option<(i32, u32)> {
+    match parameter_bytes(params, id) {
+        .Some(b) => match u32_at(b, 0) {
+            .Some(s) => .Some((s.to_i32(), u32_at(b, 4) ?? 0)),
+            .None => .None,
+        },
+        .None => .None,
+    }
+}
+
+/// A CDR string: the length, the octets up to the NUL.
+pub fn parameter_text(params: Vec<blood_rtps.Parameter>, id: u16) -> Option<str> {
+    match parameter_bytes(params, id) {
+        .Some(b) => {
+            if b.len() < 4 {
+                return .None
+            }
+            let n = u32_at(b, 0) ?? 0
+            let end = if n.to_u64() + 4 <= b.len() { n.to_u64() + 4 } else { b.len() }
+            let stop = if end > 4 && b[end - 1] == 0 { end - 1 } else { end }
+            .Some(std.text.from_utf8_lossy(b.view_range(4, stop)))
+        },
+        .None => .None,
+    }
+}

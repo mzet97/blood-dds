@@ -1,0 +1,141 @@
+// Discovery data: the participant's announcement and an endpoint's announcement, encoded here
+// and decoded here, and a hand-built endpoint announcement decoded as written.
+
+fn participant_guid(n: u8) -> blood_rtps.Guid {
+    blood_rtps.Guid {
+        prefix: blood_rtps.GuidPrefix.of([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, n]),
+        entity_id: blood_rtps.ENTITYID_PARTICIPANT,
+    }
+}
+
+fn writer_guid(n: u8, index: u16) -> blood_rtps.Guid {
+    blood_rtps.Guid {
+        prefix: blood_rtps.GuidPrefix.of([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, n]),
+        entity_id: blood_rtps.EntityId.user(index, blood_rtps.USER_WRITER_NO_KEY),
+    }
+}
+
+fn lab(port: u32) -> blood_rtps.Locator {
+    blood_rtps.Locator.udp4(10, 255, 255, 254, port)
+}
+
+/// A Result with a text error cannot be raised in a test; these fail with the message instead.
+fn must_participant(bytes: [u8]) -> blood_dds.ParticipantData {
+    let stats = blood_rtps.ParseStats.new()
+    match blood_dds.parse_participant(bytes, mut stats) {
+        .Ok(d) => d,
+        .Err(msg) => {
+            assert msg == ""
+            placeholder_participant()
+        },
+    }
+}
+
+fn placeholder_participant() -> blood_dds.ParticipantData {
+    blood_dds.ParticipantData { guid: participant_guid(0), metatraffic: [], default_unicast: [], lease_s: 0, domain: 0, builtin_endpoints: 0 }
+}
+
+fn must_endpoint(bytes: [u8]) -> blood_dds.EndpointData {
+    let stats = blood_rtps.ParseStats.new()
+    match blood_dds.parse_endpoint(bytes, mut stats) {
+        .Ok(d) => d,
+        .Err(msg) => {
+            assert msg == ""
+            blood_dds.EndpointData { guid: participant_guid(0), topic: "", type_name: "", qos: blood_dds.Qos.best_effort(), is_writer: false, unicast: [] }
+        },
+    }
+}
+
+fn participant_error(bytes: [u8]) -> str {
+    let stats = blood_rtps.ParseStats.new()
+    match blood_dds.parse_participant(bytes, mut stats) {
+        .Ok(_) => "",
+        .Err(msg) => msg,
+    }
+}
+
+fn endpoint_error(bytes: [u8]) -> str {
+    let stats = blood_rtps.ParseStats.new()
+    match blood_dds.parse_endpoint(bytes, mut stats) {
+        .Ok(_) => "",
+        .Err(msg) => msg,
+    }
+}
+
+test "a participant announcement carries its GUID, endpoints, locators, lease and domain, and decodes back" {
+    let g = participant_guid(12)
+    let bytes = blood_dds.spdp_payload(g, lab(16662), lab(16663), 30, 37)?
+    // 4 + 8 + 8 + 20 + 8 + 28 + 28 + 12 + 8 + 4
+    assert bytes.len() == 128
+    // The encapsulation, then PID_PROTOCOL_VERSION with the version 2.3.
+    assert bytes[0] == 0 && bytes[1] == 1 && bytes[4] == 0x15 && bytes[5] == 0 && bytes[8] == 2 && bytes[9] == 3
+    let data = must_participant(bytes.view_of())
+    assert data.guid == g
+    assert data.builtin_endpoints == 0x3f && data.lease_s == 30 && data.domain == 37
+    assert data.metatraffic.len() == 1 && data.metatraffic[0] == lab(16662)
+    assert data.default_unicast.len() == 1 && data.default_unicast[0] == lab(16663)
+    // Without a lease the default applies; an announcement without the endpoint set is refused.
+    let params: Vec<blood_rtps.Parameter> = [
+        blood_dds.p_guid(blood_rtps.PID_PARTICIPANT_GUID, g),
+        blood_dds.p_u32(blood_rtps.PID_BUILTIN_ENDPOINT_SET, 0x3f),
+    ]
+    let bare_bytes = blood_dds.cdr_le_parameters(params)?
+    let bare = must_participant(bare_bytes.view_of())
+    assert bare.lease_s == 20 && bare.metatraffic.len() == 0
+    let no_set: Vec<blood_rtps.Parameter> = [blood_dds.p_guid(blood_rtps.PID_PARTICIPANT_GUID, g)]
+    let no_set_bytes = blood_dds.cdr_le_parameters(no_set)?
+    assert participant_error(no_set_bytes.view_of()) == "SPDP data without PID_BUILTIN_ENDPOINT_SET"
+}
+
+test "an endpoint announcement carries GUID, topic, type, QoS and locator; the entity kind says writer or reader" {
+    let qos = blood_dds.Qos.with_depth(blood_dds.Qos.transient_local(), 4).unwrap_or(blood_dds.Qos.reliable())
+    let w = writer_guid(12, 3)
+    let bytes = blood_dds.endpoint_payload(w, "T", "Ty", qos, lab(16663))?
+    let data = must_endpoint(bytes.view_of())
+    assert data.guid == w && data.is_writer
+    assert data.topic == "T" && data.type_name == "Ty"
+    assert data.qos.reliable && data.qos.transient_local && data.qos.depth == 4
+    assert data.unicast.len() == 1 && data.unicast[0] == lab(16663)
+    // A keyless reader: EntityId kind 0x04.
+    let r = blood_rtps.Guid { prefix: w.prefix, entity_id: blood_rtps.EntityId.user(7, blood_rtps.USER_READER_NO_KEY) }
+    let r_bytes = blood_dds.endpoint_payload(r, "T", "Ty", blood_dds.Qos.best_effort(), lab(16663))?
+    let rd = must_endpoint(r_bytes.view_of())
+    assert !rd.is_writer && !rd.qos.reliable && !rd.qos.transient_local && rd.qos.depth == 1
+    assert blood_dds.is_writer_entity(blood_rtps.ENTITYID_SEDP_BUILTIN_PUBLICATIONS_WRITER)
+    assert !blood_dds.is_writer_entity(blood_rtps.ENTITYID_SEDP_BUILTIN_PUBLICATIONS_READER)
+    // Missing topic or type is refused by name.
+    let only_guid: Vec<blood_rtps.Parameter> = [blood_dds.p_guid(blood_rtps.PID_ENDPOINT_GUID, w)]
+    let only_guid_bytes = blood_dds.cdr_le_parameters(only_guid)?
+    assert endpoint_error(only_guid_bytes.view_of()) == "SEDP data without PID_TOPIC_NAME"
+    let no_type: Vec<blood_rtps.Parameter> = [
+        blood_dds.p_guid(blood_rtps.PID_ENDPOINT_GUID, w),
+        blood_dds.p_text(blood_rtps.PID_TOPIC_NAME, "T"),
+    ]
+    let no_type_bytes = blood_dds.cdr_le_parameters(no_type)?
+    assert endpoint_error(no_type_bytes.view_of()) == "SEDP data without PID_TYPE_NAME"
+}
+
+test "a hand-built endpoint announcement decodes as an implementation writes it" {
+    // CDR_LE; PID_ENDPOINT_GUID 0x005a with prefix 01..0c and EntityId {00 00 03, 03};
+    // PID_TOPIC_NAME "lab-topic-1" (12 with the NUL, no padding); PID_TYPE_NAME
+    // "InteropTestMessage" (19 with the NUL, padded to 28 with the length); PID_RELIABILITY
+    // kind 1, max_blocking_time 100 ms; PID_DURABILITY kind 0; PID_SENTINEL.
+    let v: [u8; 112] = [
+        0x00, 0x01, 0x00, 0x00,
+        0x5a, 0x00, 0x10, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x00, 0x00, 0x03, 0x03,
+        0x05, 0x00, 0x10, 0x00, 0x0c, 0x00, 0x00, 0x00, 0x6c, 0x61, 0x62, 0x2d, 0x74, 0x6f, 0x70, 0x69, 0x63, 0x2d, 0x31, 0x00,
+        0x07, 0x00, 0x1c, 0x00, 0x13, 0x00, 0x00, 0x00,
+        0x49, 0x6e, 0x74, 0x65, 0x72, 0x6f, 0x70, 0x54, 0x65, 0x73, 0x74, 0x4d, 0x65, 0x73, 0x73, 0x61, 0x67, 0x65, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00,
+        0x1a, 0x00, 0x0c, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xe1, 0xf5, 0x05,
+        0x1d, 0x00, 0x0c, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00,
+    ]
+    let data = must_endpoint(v)
+    assert data.guid == writer_guid(12, 3)
+    assert data.is_writer
+    assert data.topic == "lab-topic-1"
+    assert data.type_name == "InteropTestMessage"
+    assert data.qos.reliable && !data.qos.transient_local && data.qos.depth == 1
+    assert data.unicast.len() == 0
+}

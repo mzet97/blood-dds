@@ -13,16 +13,16 @@ Lock {
       url: "file:///mnt/d/TI/git/blood-rtps"
       version: "0.2.0"
       ref: "refs/heads/main"
-      commit: "a7b4ecd120036d20a4a677d1bbe07dea89ff37ab"
-      hash: "blake3:0d9ede63f7d376867177bb1a2d4ee438d2bea44632acc7c8939a000fc9ebbaba"
+      commit: "9ea5de8a221f55cbbb62dd4f84dfa3207c50642f"
+      hash: "blake3:1b9918ecfc7cd515976ab830a61d8dfcd0d6c52de35eb13a29fd596cadd50cde"
     }
     LockedDep {
       name: "blood_udp"
       url: "file:///mnt/d/TI/git/blood-udp"
-      version: "0.1.0"
+      version: "0.2.0"
       ref: "refs/heads/main"
-      commit: "f2a3fb20e39347542abc768e8001483f408bea1a"
-      hash: "blake3:86dd8b93cba81db3dc2256b72c5b85705e2496d35ee2076651e52a3bb8abf504"
+      commit: "2d2a6fd15ee5ac4c124109f6c40a046c54c4da28"
+      hash: "blake3:23e4de99ed29237f88614aef8bac01360b998925f3f8114cd7d6e495f9e445bf"
       caps: [.Clock, .Net]
     }
   ]

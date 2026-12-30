@@ -1,0 +1,161 @@
+namespace blood_dds
+
+// Discovery data (RTPS 2.5 §§ 9.6.1, 9.6.3, 10.3, 10.4). An announcement is a SerializedPayload
+// made of a CDR encapsulation and a parameter list: the participant's carries its GUID, the
+// built-in endpoints it has and where they receive; an endpoint's carries its GUID, topic,
+// type and QoS. The built-in topic types are nominal — nothing of them is serialized as fields.
+
+/// The built-in endpoints a participant that speaks SPDP and SEDP has: participant,
+/// publications and subscriptions, announcer and detector each (§ 9.3.5.1, bit positions 0–5).
+pub const BUILTIN_ENDPOINTS_SEDP: u32 = 0x3f
+
+/// What an SPDP announcement says about a participant.
+pub struct ParticipantData {
+    pub guid: blood_rtps.Guid
+    /// Where its built-in endpoints receive.
+    pub metatraffic: Vec<blood_rtps.Locator>
+    /// Where its user endpoints receive by default.
+    pub default_unicast: Vec<blood_rtps.Locator>
+    pub lease_s: u32
+    pub domain: u32
+    pub builtin_endpoints: u32
+}
+
+/// What a SEDP announcement says about an endpoint.
+pub struct EndpointData {
+    pub guid: blood_rtps.Guid
+    pub topic: str
+    pub type_name: str
+    pub qos: Qos
+    pub is_writer: bool
+    /// Where this endpoint receives, when it says so itself; else its participant's default.
+    pub unicast: Vec<blood_rtps.Locator>
+}
+
+/// True for the EntityId kinds that write (Table 9.1).
+pub fn is_writer_entity(e: blood_rtps.EntityId) -> bool {
+    e.kind == blood_rtps.USER_WRITER_WITH_KEY
+        || e.kind == blood_rtps.USER_WRITER_NO_KEY
+        || e.kind == blood_rtps.BUILTIN_WRITER_WITH_KEY
+        || e.kind == blood_rtps.BUILTIN_WRITER_NO_KEY
+}
+
+/// The participant's announcement: protocol version, vendor, GUID, built-in endpoints, the
+/// metatraffic and default unicast locators, the lease and the domain.
+pub fn spdp_payload(participant: blood_rtps.Guid, metatraffic: blood_rtps.Locator, default_unicast: blood_rtps.Locator, lease_s: u32, domain: u32) -> Result<Vec<u8>, blood_rtps.Error> {
+    let version: Vec<u8> = [blood_rtps.PROTOCOL_VERSION.major, blood_rtps.PROTOCOL_VERSION.minor]
+    let vendor: Vec<u8> = [blood_rtps.VENDORID_UNKNOWN.bytes[0], blood_rtps.VENDORID_UNKNOWN.bytes[1]]
+    let params: Vec<blood_rtps.Parameter> = [
+        p_bytes(blood_rtps.PID_PROTOCOL_VERSION, move version),
+        p_bytes(blood_rtps.PID_VENDORID, move vendor),
+        p_guid(blood_rtps.PID_PARTICIPANT_GUID, participant),
+        p_u32(blood_rtps.PID_BUILTIN_ENDPOINT_SET, BUILTIN_ENDPOINTS_SEDP),
+        p_locator(blood_rtps.PID_METATRAFFIC_UNICAST_LOCATOR, metatraffic),
+        p_locator(blood_rtps.PID_DEFAULT_UNICAST_LOCATOR, default_unicast),
+        p_duration(blood_rtps.PID_PARTICIPANT_LEASE_DURATION, lease_s.to_i32(), 0),
+        p_u32(blood_rtps.PID_DOMAIN_ID, domain),
+    ]
+    cdr_le_parameters(params)
+}
+
+/// An endpoint's announcement: GUID, topic, type, the three QoS policies this milestone
+/// speaks, and the locator the endpoint receives on.
+pub fn endpoint_payload(guid: blood_rtps.Guid, topic: str, type_name: str, qos: Qos, unicast: blood_rtps.Locator) -> Result<Vec<u8>, blood_rtps.Error> {
+    let params: Vec<blood_rtps.Parameter> = [
+        p_guid(blood_rtps.PID_ENDPOINT_GUID, guid),
+        p_text(blood_rtps.PID_TOPIC_NAME, topic),
+        p_text(blood_rtps.PID_TYPE_NAME, type_name),
+        p_policy(blood_rtps.PID_RELIABILITY, Qos.reliability_kind(qos), 0, 100000000),
+        p_policy(blood_rtps.PID_DURABILITY, Qos.durability_kind(qos), 0, 0),
+        p_history(qos.depth),
+        p_locator(blood_rtps.PID_UNICAST_LOCATOR, unicast),
+    ]
+    cdr_le_parameters(params)
+}
+
+/// HistoryQosPolicy has two fields: the kind and the depth.
+fn p_history(depth: u32) -> blood_rtps.Parameter {
+    let v = u32_bytes(HISTORY_KEEP_LAST.to_u32())
+    v.push_u32_le(depth)
+    p_bytes(blood_rtps.PID_HISTORY, move v)
+}
+
+/// The default lease when an announcement does not state one.
+pub const DEFAULT_LEASE_S: u32 = 20
+
+/// Reads a participant's announcement. A payload without the GUID or without the built-in
+/// endpoint set is refused: there is nothing to talk to.
+pub fn parse_participant(payload: [u8], mut stats: blood_rtps.ParseStats) -> Result<ParticipantData, str> {
+    let outcome: Result<Vec<blood_rtps.Parameter>, str> = payload_parameters(payload, mut stats)
+    let params = match outcome {
+        .Ok(p) => p,
+        .Err(msg) => return .Err(msg),
+    }
+    let guid = match parameter_guid(params, blood_rtps.PID_PARTICIPANT_GUID) {
+        .Some(g) => g,
+        .None => return .Err("SPDP data without PID_PARTICIPANT_GUID"),
+    }
+    let endpoints = match parameter_u32(params, blood_rtps.PID_BUILTIN_ENDPOINT_SET) {
+        .Some(v) => v,
+        .None => return .Err("SPDP data without PID_BUILTIN_ENDPOINT_SET"),
+    }
+    let lease_s = match parameter_duration(params, blood_rtps.PID_PARTICIPANT_LEASE_DURATION) {
+        .Some(d) => {
+            let (s, _) = d
+            if s < 0 { 0 } else { s.to_u32() }
+        },
+        .None => DEFAULT_LEASE_S,
+    }
+    .Ok(ParticipantData {
+        guid,
+        metatraffic: parameter_locators(params, blood_rtps.PID_METATRAFFIC_UNICAST_LOCATOR),
+        default_unicast: parameter_locators(params, blood_rtps.PID_DEFAULT_UNICAST_LOCATOR),
+        lease_s,
+        domain: parameter_u32(params, blood_rtps.PID_DOMAIN_ID) ?? 0,
+        builtin_endpoints: endpoints,
+    })
+}
+
+/// Reads an endpoint's announcement. A payload without the GUID, the topic or the type is
+/// refused. QoS policies that are absent have their specification defaults: BEST_EFFORT,
+/// VOLATILE, KEEP_LAST 1.
+pub fn parse_endpoint(payload: [u8], mut stats: blood_rtps.ParseStats) -> Result<EndpointData, str> {
+    let outcome: Result<Vec<blood_rtps.Parameter>, str> = payload_parameters(payload, mut stats)
+    let params = match outcome {
+        .Ok(p) => p,
+        .Err(msg) => return .Err(msg),
+    }
+    let guid = match parameter_guid(params, blood_rtps.PID_ENDPOINT_GUID) {
+        .Some(g) => g,
+        .None => return .Err("SEDP data without PID_ENDPOINT_GUID"),
+    }
+    let topic = match parameter_text(params, blood_rtps.PID_TOPIC_NAME) {
+        .Some(t) => t,
+        .None => return .Err("SEDP data without PID_TOPIC_NAME"),
+    }
+    let type_name = match parameter_text(params, blood_rtps.PID_TYPE_NAME) {
+        .Some(t) => t,
+        .None => return .Err("SEDP data without PID_TYPE_NAME"),
+    }
+    let reliability = parameter_bytes(params, blood_rtps.PID_RELIABILITY) ?? []
+    let durability = parameter_bytes(params, blood_rtps.PID_DURABILITY) ?? []
+    let history = parameter_bytes(params, blood_rtps.PID_HISTORY) ?? []
+    let qos = Qos {
+        reliable: reliability.len() >= 4 && reliability[0] == 1,
+        transient_local: durability.len() >= 4 && durability[0] == 1,
+        depth: if history.len() >= 8 {
+            let d = history[4].to_u32() | (history[5].to_u32() << 8) | (history[6].to_u32() << 16) | (history[7].to_u32() << 24)
+            if d == 0 { 1 } else { d }
+        } else {
+            1
+        },
+    }
+    .Ok(EndpointData {
+        guid,
+        topic,
+        type_name,
+        qos,
+        is_writer: is_writer_entity(guid.entity_id),
+        unicast: parameter_locators(params, blood_rtps.PID_UNICAST_LOCATOR),
+    })
+}
