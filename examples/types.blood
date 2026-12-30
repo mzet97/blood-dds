@@ -190,3 +190,120 @@ test "the two interop types share their octets and differ in name" {
         .Err(_) => assert false,
     }
 }
+
+/// A sample too large for one datagram: the payload is a sequence of octets, which travels as
+/// DATA_FRAGs (RTPS 2.5 § 8.3.8.3) whenever it is longer than a fragment. CycloneDDS maps a
+/// `Vec<u8>` to the same sequence.
+pub struct LargeTestMessage {
+    pub id: i32
+    pub data: Vec<u8>
+}
+
+pub const LARGE_TYPE_NAME: str = "LargeTestMessage"
+
+/// The largest payload the examples accept: what a reader re-assembles at most (1 MiB).
+pub const LARGE_MAX_BYTES: u64 = 1048576
+
+/// The payload of the large examples unless DDS_PAYLOAD_BYTES says otherwise: four fragments.
+pub const LARGE_DEFAULT_BYTES: u64 = 5000
+
+/// `len` octets of payload for sample `id`: octet `i` is (id + i) & 0xff, so that a fragment
+/// lost, repeated or misplaced is seen in the bytes and not only in the count.
+pub fn large_payload(id: i32, len: u64) -> Vec<u8> {
+    let v: Vec<u8> = Vec.with_capacity<u8>(len)
+    let i: u64 = 0
+    while i < len {
+        v.push(((id.to_u64() + i) & 0xff).to_u8())
+        i += 1
+    }
+    v
+}
+
+/// `data` is the payload of the sample; the octets are written one by one, which is what the
+/// CDR package offers.
+pub fn encode_large(rep: blood_cdr.Representation, id: i32, data: Vec<u8>) -> Vec<u8> fails { blood_cdr.Error } {
+    let w = blood_cdr.Writer.new(rep)
+    w.write_i32(id)
+    w.write_sequence_len(data.len())?
+    for b in data {
+        w.write_u8(b)
+    }
+    w.into_vec()
+}
+
+/// A sample whose sequence is longer than LARGE_MAX_BYTES is refused before anything is
+/// allocated for it.
+pub fn decode_large(payload: [u8]) -> Result<LargeTestMessage, blood_cdr.Error> {
+    try {
+        let r = blood_cdr.Reader.new(payload)?
+        let id = r.read_i32()?
+        let at = r.pos()
+        let len = r.read_sequence_len()?
+        if len > LARGE_MAX_BYTES {
+            fail blood_cdr.Error.BoundExceeded { at, len, bound: LARGE_MAX_BYTES }
+        }
+        let data: Vec<u8> = Vec.with_capacity<u8>(len)
+        let i: u64 = 0
+        while i < len {
+            data.push(r.read_u8()?)
+            i += 1
+        }
+        r.expect_end()?
+        LargeTestMessage { id, data }
+    }
+}
+
+impl blood_dds.TypeSupport for LargeTestMessage {
+    fn type_name() -> str {
+        LARGE_TYPE_NAME
+    }
+    fn encode(value: LargeTestMessage) -> Result<Vec<u8>, str> {
+        let bytes: Result<Vec<u8>, blood_cdr.Error> = try { encode_large(.LittleEndian, value.id, value.data)? }
+        blood_dds.or_cdr_text(move bytes)
+    }
+    fn decode(bytes: Vec<u8>) -> Result<LargeTestMessage, str> {
+        blood_dds.or_cdr_text(move decode_large(bytes))
+    }
+}
+
+test "the large type round trips above any fragment size, in both representations, and refuses what it cannot hold" {
+    let reps: [blood_cdr.Representation; 2] = [blood_cdr.Representation.LittleEndian, blood_cdr.Representation.BigEndian]
+    let sizes: [u64; 3] = [1, 5000, 131072]
+    for rep in reps {
+        for size in sizes {
+            let id = 7
+            let bytes = encode_large(rep, id, large_payload(id, size))?
+            assert bytes.len() == 4 + 4 + 4 + size
+            match decode_large(bytes) {
+                .Ok(back) => {
+                    assert back.id == id && back.data.len() == size
+                    assert back.data[size - 1] == (((id.to_u64() + size - 1) & 0xff).to_u8())
+                },
+                .Err(_) => assert false,
+            }
+        }
+    }
+    // The wire form: CDR_LE, id 1, a sequence of three octets 01 02 03.
+    let wire: [u8; 15] = [0x00, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x01, 0x02, 0x03]
+    match decode_large(wire) {
+        .Ok(m) => assert m.id == 1 && m.data.len() == 3 && m.data[2] == 3,
+        .Err(_) => assert false,
+    }
+    // A sequence above the limit is refused before it is read; trailing bytes are refused too.
+    let long = blood_cdr.Writer.new(.LittleEndian)
+    long.write_i32(1)
+    long.write_sequence_len(LARGE_MAX_BYTES + 1)?
+    let outcome: Result<LargeTestMessage, blood_cdr.Error> = decode_large(long.into_vec())
+    match outcome {
+        .Err(e) => assert e is .BoundExceeded { at: 8, len: 1048577, bound: 1048576 },
+        .Ok(_) => assert false,
+    }
+    let trailing = encode_large(.LittleEndian, 1, [9u8, 9].to_vec())?
+    let more = trailing
+    more.push_byte(0)
+    let outcome2: Result<LargeTestMessage, blood_cdr.Error> = decode_large(more)
+    match outcome2 {
+        .Err(e) => assert e is .TrailingBytes { at: 14, count: 1 },
+        .Ok(_) => assert false,
+    }
+}

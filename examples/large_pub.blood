@@ -1,0 +1,128 @@
+namespace blood_dds_examples.large_pub
+
+// Large data across the wire: a Blood participant that writes samples too large for one
+// datagram — a `LargeTestMessage`, an id and a sequence of octets — for a reader of the same
+// type, Blood or CycloneDDS. The samples travel as DATA_FRAGs (RTPS 2.5 § 8.3.8.3) and are
+// re-assembled by the reader. The environment is the one `interop.blood` reads, and:
+//
+//   DDS_PAYLOAD_BYTES   octets of payload per sample           (default 5000, 1 to 1048576)
+//   DDS_PUB_COUNT       samples before the marker              (default 3)
+//   DDS_DURABILITY      volatile or transient-local            (default volatile)
+//   DDS_MATCH_MS        how long to wait for a reader          (default 15000)
+//   DDS_INTERVAL_MS     between two samples                    (default 200: a large sample is
+//                       many datagrams, and the reader's re-assembly takes a moment)
+//   DDS_HOLD_MS         how long to keep running after the marker (default 3000): a late
+//                       reader of a TRANSIENT_LOCAL writer gets its history in this window
+//
+// The marker is the sample with id -1 and no payload. Exit status: 0 when the samples and the
+// marker were written after a reader matched, 1 when no reader matched in time or a write
+// failed, 2 on bad configuration.
+
+fn run() -> u8 needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    let cfg = match blood_dds_examples.interop.config() {
+        .Ok(c) => c,
+        .Err(m) => {
+            blood_dds_examples.interop.complain("large_pub", m)
+            return 2u8
+        },
+    }
+    let bytes = match blood_dds_examples.interop.env_number("DDS_PAYLOAD_BYTES", blood_dds_examples.types.LARGE_DEFAULT_BYTES) {
+        .Ok(b) => b,
+        .Err(m) => {
+            blood_dds_examples.interop.complain("large_pub", m)
+            return 2u8
+        },
+    }
+    if bytes == 0 || bytes > blood_dds_examples.types.LARGE_MAX_BYTES {
+        blood_dds_examples.interop.complain("large_pub", "DDS_PAYLOAD_BYTES must be between 1 and ${blood_dds_examples.types.LARGE_MAX_BYTES}")
+        return 2u8
+    }
+    let match_ms = match blood_dds_examples.interop.env_number("DDS_MATCH_MS", 15000) {
+        .Ok(m) => m,
+        .Err(m) => {
+            blood_dds_examples.interop.complain("large_pub", m)
+            return 2u8
+        },
+    }
+    let interval_ms = match blood_dds_examples.interop.env_number("DDS_INTERVAL_MS", 200) {
+        .Ok(m) => m,
+        .Err(m) => {
+            blood_dds_examples.interop.complain("large_pub", m)
+            return 2u8
+        },
+    }
+    let hold_ms = match blood_dds_examples.interop.env_number("DDS_HOLD_MS", 3000) {
+        .Ok(m) => m,
+        .Err(m) => {
+            blood_dds_examples.interop.complain("large_pub", m)
+            return 2u8
+        },
+    }
+    let p = match blood_dds_examples.interop.participant(cfg) {
+        .Ok(opened) => opened,
+        .Err(m) => {
+            blood_dds_examples.interop.complain("large_pub", m)
+            return 1u8
+        },
+    }
+    defer blood_dds.DomainParticipant.close(move p)
+    let topic = blood_dds.Topic.new<blood_dds_examples.types.LargeTestMessage>(cfg.topic.clone())
+    let writer = match blood_dds.DomainParticipant.create_writer<blood_dds_examples.types.LargeTestMessage>(mut p, move topic, blood_dds_examples.interop.qos(cfg)) {
+        .Ok(w) => w,
+        .Err(m) => {
+            blood_dds_examples.interop.complain("large_pub", m)
+            return 1u8
+        },
+    }
+    let fragments = blood_rtps.fragment_count(bytes + 12, blood_dds.FRAGMENT_SIZE)
+    blood_dds_examples.interop.say("large_pub: domain ${cfg.domain} topic \"${cfg.topic}\" type ${blood_dds_examples.types.LARGE_TYPE_NAME} ${cfg.count} samples of $bytes octets in $fragments DATA_FRAGs each, ${blood_dds.Qos.text(blood_dds_examples.interop.qos(cfg))}")?
+    if !blood_dds.DomainParticipant.wait_for_writer(mut p, writer, match_ms * 1000000) {
+        blood_dds_examples.interop.complain("large_pub", "TIMEOUT: no reader matched within ${match_ms} ms")
+        return 1u8
+    }
+    blood_dds_examples.interop.say("large_pub: matched a reader")?
+    let i: u64 = 0
+    while i < cfg.count {
+        let id = i.to_i32()
+        let sample = blood_dds_examples.types.LargeTestMessage { id, data: blood_dds_examples.types.large_payload(id, bytes) }
+        match blood_dds.DomainParticipant.write(mut p, writer, sample) {
+            .Ok(_) => (),
+            .Err(m) => {
+                blood_dds_examples.interop.complain("large_pub", "cannot write: $m")
+                return 1u8
+            },
+        }
+        blood_dds_examples.interop.say("#${i + 1} id=$id bytes=$bytes")?
+        match blood_dds_examples.interop.pause(mut p, interval_ms) {
+            .Ok(_) => (),
+            .Err(m) => {
+                blood_dds_examples.interop.complain("large_pub", m)
+                return 1u8
+            },
+        }
+        i += 1
+    }
+    let marker = blood_dds_examples.types.LargeTestMessage { id: -1, data: Vec.new<u8>() }
+    match blood_dds.DomainParticipant.write(mut p, writer, marker) {
+        .Ok(_) => (),
+        .Err(m) => {
+            blood_dds_examples.interop.complain("large_pub", "cannot write the marker: $m")
+            return 1u8
+        },
+    }
+    blood_dds_examples.interop.say("large_pub: wrote the marker; holding for ${hold_ms} ms")?
+    // The answers and the repairs go out meanwhile; a reader that joins late and finds a
+    // TRANSIENT_LOCAL writer is served the history in this window.
+    let _ = blood_dds_examples.interop.pause(mut p, hold_ms)
+    blood_dds_examples.interop.say("OK: wrote ${cfg.count} samples of $bytes octets and the marker")?
+    0u8
+}
+
+pub fn main() -> u8 needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Env } {
+    try { run()? } catch {
+        e => {
+            std.sys.Stdio.eprintln("large_pub: $e")
+            1u8
+        },
+    }
+}

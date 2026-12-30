@@ -1,0 +1,189 @@
+namespace blood_dds_examples.large_sub
+
+// The reader side of the large samples: a Blood participant that reads `LargeTestMessage` — an
+// id and a sequence of octets — from a writer of the same type, Blood or CycloneDDS, checks
+// every sample against the contract, and ends with the marker. The environment is the one
+// `interop.blood` reads, and:
+//
+//   DDS_PAYLOAD_BYTES    octets every sample must carry         (default 5000)
+//   DDS_PUB_COUNT        samples expected before the marker     (default 3)
+//   DDS_DURABILITY       volatile or transient-local           (default volatile): a
+//                        TRANSIENT_LOCAL reader that matches a TRANSIENT_LOCAL writer after
+//                        it wrote gets the history
+//   DDS_START_DELAY_MS   how long to wait before the participant is created (default 0): the
+//                        way to be a late reader
+//   DDS_TIMEOUT_MS       how long to wait for the marker        (default 30000)
+//
+// Exit status: 0 when every sample arrived whole and in order and the marker followed, 1 on a
+// timeout or a sample that does not match, 2 on bad configuration.
+
+/// What the reader made of the samples so far.
+struct Progress {
+    ids: Vec<i32>
+    writer: Option<blood_rtps.Guid>
+    duplicates: u64
+    /// Why samples were rejected.
+    rejections: Vec<str>
+    marker: bool
+}
+
+/// Checks one sample: the id in order, the payload of the expected length and content — octet
+/// `i` is (id + i) & 0xff. The marker ends the run.
+priv fn take_sample(mut s: Progress, sample: blood_dds.Sample<blood_dds_examples.types.LargeTestMessage>, bytes: u64) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if s.writer == Option<blood_rtps.Guid>.None {
+        s.writer = .Some(sample.info.publication_handle)
+        blood_dds_examples.interop.say("large_sub: writer ${blood_rtps.Guid.text(sample.info.publication_handle)}")?
+    }
+    let m = sample.data
+    if m.id == -1 {
+        s.marker = true
+        if m.data.len() != 0 {
+            s.rejections.push("the marker carries ${m.data.len()} octets")
+        }
+        return
+    }
+    let expected = s.ids.len().to_i32()
+    if m.id == expected {
+        s.ids.push(m.id)
+    } else if m.id < expected {
+        s.duplicates += 1
+    } else {
+        s.rejections.push("id ${m.id} after id ${expected - 1}")
+        s.ids.push(m.id)
+    }
+    if m.data.len() != bytes {
+        s.rejections.push("id ${m.id} carries ${m.data.len()} octets, $bytes expected")
+    } else {
+        let want = blood_dds_examples.types.large_payload(m.id, bytes)
+        let i: u64 = 0
+        let wrong: u64 = 0
+        while i < bytes {
+            if m.data[i] != want[i] {
+                wrong += 1
+            }
+            i += 1
+        }
+        if wrong != 0 {
+            s.rejections.push("id ${m.id} has $wrong octets out of place")
+        }
+    }
+    blood_dds_examples.interop.say("#${s.ids.len()} id=${m.id} bytes=${m.data.len()}")?
+}
+
+fn run() -> u8 needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    let cfg = match blood_dds_examples.interop.config() {
+        .Ok(c) => c,
+        .Err(m) => {
+            blood_dds_examples.interop.complain("large_sub", m)
+            return 2u8
+        },
+    }
+    let bytes = match blood_dds_examples.interop.env_number("DDS_PAYLOAD_BYTES", blood_dds_examples.types.LARGE_DEFAULT_BYTES) {
+        .Ok(b) => b,
+        .Err(m) => {
+            blood_dds_examples.interop.complain("large_sub", m)
+            return 2u8
+        },
+    }
+    if bytes == 0 || bytes > blood_dds_examples.types.LARGE_MAX_BYTES {
+        blood_dds_examples.interop.complain("large_sub", "DDS_PAYLOAD_BYTES must be between 1 and ${blood_dds_examples.types.LARGE_MAX_BYTES}")
+        return 2u8
+    }
+    let delay_ms = match blood_dds_examples.interop.env_number("DDS_START_DELAY_MS", 0) {
+        .Ok(d) => d,
+        .Err(m) => {
+            blood_dds_examples.interop.complain("large_sub", m)
+            return 2u8
+        },
+    }
+    let timeout_ms = match blood_dds_examples.interop.env_number("DDS_TIMEOUT_MS", 30000) {
+        .Ok(t) => t,
+        .Err(m) => {
+            blood_dds_examples.interop.complain("large_sub", m)
+            return 2u8
+        },
+    }
+    // Being late: the writer is given time to write before this participant exists.
+    let end = std.sys.Clock.now() + delay_ms * 1000000
+    while std.sys.Clock.now() < end {
+        let left = end - std.sys.Clock.now()
+        let _ = std.sys.Clock.sleep(std.time.nanos(left))
+    }
+    let p = match blood_dds_examples.interop.participant(cfg) {
+        .Ok(opened) => opened,
+        .Err(m) => {
+            blood_dds_examples.interop.complain("large_sub", m)
+            return 1u8
+        },
+    }
+    defer blood_dds.DomainParticipant.close(move p)
+    let topic = blood_dds.Topic.new<blood_dds_examples.types.LargeTestMessage>(cfg.topic.clone())
+    let reader = match blood_dds.DomainParticipant.create_reader<blood_dds_examples.types.LargeTestMessage>(mut p, move topic, blood_dds_examples.interop.qos(cfg)) {
+        .Ok(r) => r,
+        .Err(m) => {
+            blood_dds_examples.interop.complain("large_sub", m)
+            return 1u8
+        },
+    }
+    blood_dds_examples.interop.say("large_sub: domain ${cfg.domain} topic \"${cfg.topic}\" type ${blood_dds_examples.types.LARGE_TYPE_NAME} waiting for ${cfg.count} samples of $bytes octets and the marker, ${blood_dds.Qos.text(blood_dds_examples.interop.qos(cfg))}")?
+    let deadline = std.sys.Clock.now() + timeout_ms * 1000000
+    let s = Progress { ids: [], writer: .None, duplicates: 0, rejections: [], marker: false }
+    let last_refusal: str = ""
+    let over = false
+    while !over {
+        match blood_dds.DomainParticipant.take<blood_dds_examples.types.LargeTestMessage>(mut p, reader) {
+            .Ok(samples) => {
+                for sample in samples {
+                    take_sample(mut s, sample, bytes)?
+                }
+            },
+            .Err(m) => {
+                s.rejections.push("cannot decode a sample: $m")
+                s.marker = true
+            },
+        }
+        if s.marker || std.sys.Clock.now() > deadline {
+            over = true
+        } else {
+            match blood_dds_examples.interop.pause(mut p, 100) {
+                .Ok(_) => (),
+                .Err(m) => {
+                    blood_dds_examples.interop.complain("large_sub", m)
+                    return 1u8
+                },
+            }
+            if blood_dds_examples.interop.tracing() {
+                let refused = blood_dds_examples.interop.refusal(p)
+                if refused.len() > 0 && refused != last_refusal {
+                    blood_dds_examples.interop.complain("large_sub", "refused: $refused")
+                    last_refusal = refused
+                }
+                blood_dds_examples.interop.complain("large_sub", blood_dds_examples.interop.counters(p, blood_dds.Participant.matched(p.core, reader.guid)))
+            }
+        }
+    }
+    let complete = s.marker && s.ids.len() == cfg.count && s.duplicates == 0 && s.rejections.len() == 0
+    if complete {
+        blood_dds_examples.interop.say("OK: received all ${cfg.count} samples of $bytes octets and the marker")?
+        0u8
+    } else {
+        if s.marker {
+            blood_dds_examples.interop.complain("large_sub", "MISMATCH: expected ${cfg.count}, got ${s.ids.len()}, ${s.duplicates} duplicate(s), ${s.rejections.len()} rejection(s)")
+        } else {
+            blood_dds_examples.interop.complain("large_sub", "TIMEOUT: received ${s.ids.len()} of ${cfg.count} without the marker")
+        }
+        for r in s.rejections {
+            blood_dds_examples.interop.complain("large_sub", r)
+        }
+        1u8
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Env } {
+    try { run()? } catch {
+        e => {
+            std.sys.Stdio.eprintln("large_sub: $e")
+            1u8
+        },
+    }
+}

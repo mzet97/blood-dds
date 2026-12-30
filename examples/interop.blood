@@ -11,6 +11,8 @@ namespace blood_dds_examples.interop
 //   DDS_PARTICIPANT_INDEX  first participant index to bind  (default 7; CycloneDDS takes the
 //                          lowest free one)
 //   DDS_RELIABILITY        reliable or best-effort          (default reliable)
+//   DDS_DURABILITY         volatile or transient-local      (default volatile): a TRANSIENT_LOCAL
+//                          writer serves a late reader its history
 //   DDS_PEER               an extra unicast destination to announce to, ip:port
 //   DDS_LEASE_S            the lease the participant announces, seconds (default 20, 2 to 300):
 //                          a peer that stops announcing is forgotten when it ends
@@ -35,6 +37,9 @@ pub struct Config {
     pub address: std.sys.Ipv4Addr
     pub index: u32
     pub reliable: bool
+    /// TRANSIENT_LOCAL when true, VOLATILE when false: a late reader of a TRANSIENT_LOCAL
+    /// writer gets the samples written before it matched (DDS 1.4 § 2.2.3.16).
+    pub transient_local: bool
     /// An extra destination to announce to.
     pub peer: Option<(std.sys.Ipv4Addr, u32)>
     /// The lease announced, in seconds.
@@ -123,6 +128,14 @@ pub fn config() -> Result<Config, str> needs { std.sys.Env } {
     } else {
         return .Err("DDS_RELIABILITY must be reliable or best-effort")
     }
+    let durability = env_or("DDS_DURABILITY", "volatile")
+    let transient_local = if durability == "volatile" {
+        false
+    } else if durability == "transient-local" {
+        true
+    } else {
+        return .Err("DDS_DURABILITY must be volatile or transient-local")
+    }
     let count = match env_number("DDS_PUB_COUNT", DEFAULT_COUNT) {
         .Ok(c) => c,
         .Err(m) => return .Err(m),
@@ -143,7 +156,7 @@ pub fn config() -> Result<Config, str> needs { std.sys.Env } {
     if lease < 2 || lease > 300 {
         return .Err("DDS_LEASE_S must be between 2 and 300")
     }
-    .Ok(Config { domain: domain.to_u32(), topic: env_or("DDS_TOPIC_NAME", DEFAULT_TOPIC), count, address, index: index.to_u32(), reliable, peer, lease_s: lease.to_u32() })
+    .Ok(Config { domain: domain.to_u32(), topic: env_or("DDS_TOPIC_NAME", DEFAULT_TOPIC), count, address, index: index.to_u32(), reliable, transient_local, peer, lease_s: lease.to_u32() })
 }
 
 /// True when the variable is set to `1`.
@@ -159,9 +172,9 @@ pub fn complain(who: str, line: str) needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln("$who: $line")
 }
 
-/// RELIABLE (or BEST_EFFORT), VOLATILE, KEEP_LAST 16: room for ten samples and the marker.
+/// RELIABLE (or BEST_EFFORT), VOLATILE (or TRANSIENT_LOCAL), KEEP_LAST 16: room for ten samples and the marker.
 pub fn qos(cfg: Config) -> blood_dds.Qos {
-    blood_dds.Qos { reliable: cfg.reliable, transient_local: false, depth: 16 }
+    blood_dds.Qos { reliable: cfg.reliable, transient_local: cfg.transient_local, depth: 16 }
 }
 
 /// Opens the participant of `cfg`: the address bound and announced, the lowest free index
