@@ -4,6 +4,63 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [SemVer](https://semver.org/).
 
+## [0.2.0] - 2026-12-30
+
+Large data, a late TRANSIENT_LOCAL reader and the answer to a HEARTBEAT after the response
+delay (`docs/conformance.md`, section M3); depends on `blood-rtps` 0.3.0 and `blood-udp` 0.2.0.
+
+[0.2.0]: https://github.com/mzet97/blood-dds/releases/tag/v0.2.0
+
+### Added
+- Large data in the participant (RTPS 2.5 §§ 8.3.8.3, 8.3.8.7, 8.3.8.12, 8.4.14.1): a
+  sample that does not fit one datagram leaves as `DATA_FRAG`s — `traffic.blood`,
+  `MAX_MESSAGE_SIZE` 1472 octets a datagram, `FRAGMENT_SIZE` 1344, one fragment a datagram, the
+  HEARTBEAT of the write after the last fragment in the same datagram when it fits — to the
+  reader's own locator; the reader re-assembles fragments in any order and any number a
+  submessage, a fragment lost is asked for by `NACK_FRAG` and repaired, an incomplete sample is
+  given up after 30 s and asked for whole. A sample may be up to 1 MiB. BEST_EFFORT writers
+  fragment too.
+- `Options.response_delay_ns` and `Config.response_delay_ns`: `R::heartbeatResponseDelay` of the
+  readers of user data (the norm's default, `blood_rtps.HEARTBEAT_RESPONSE_DELAY_NS` = 500 ms;
+  0 answers at once). A HEARTBEAT or a HEARTBEAT_FRAG arms the answer, `Participant.reply_due`
+  tells when it is due, `poll` waits no longer than that and `on_timer` sends it first, with
+  what is missing then. The SEDP readers answer at once whatever it is.
+- A TRANSIENT_LOCAL user writer serves a reader that matches after it wrote the samples of its
+  KEEP_LAST history (DDS 1.4 § 2.2.3.4); with VOLATILE the late reader gets nothing from before
+  the match, as before.
+- A reader that matches a VOLATILE reliable writer before any write is greeted with an empty
+  HEARTBEAT to its data locator.
+- Examples `large_pub`/`large_sub`: `LargeTestMessage` (an id and a sequence of octets),
+  `DDS_PAYLOAD_BYTES`, `DDS_DURABILITY`, `DDS_MATCH_MS`, `DDS_INTERVAL_MS`, `DDS_HOLD_MS`,
+  `DDS_START_DELAY_MS`; the subscriber checks every octet and counts the DATA_FRAGs it
+  re-assembled from; `DDS_TRACE=1` prints the re-assembly state (`interop.fragment_state`).
+- `docs/evidence/run-m3.sh` and its logs: gate, lab (CycloneDDS's own configuration dump),
+  build, cases G–K, audit, publish.
+- Tests (11 more, 46 in all): `frag_tests.blood` (9: DATA_FRAGs within 1472 octets, the
+  HEARTBEAT on the reader's locator, a fragment lost and repaired, the re-assembly time, a
+  HEARTBEAT overtaking fragments, another writer's fragments, BEST_EFFORT, TRANSIENT_LOCAL
+  against VOLATILE, the greeting), the SEDP readers answering at once, the large example type;
+  the tests of the lost sample and of INFO_DST follow the response delay.
+
+### Fixed
+- Found against CycloneDDS 0.11 in the laboratory, each with the peer's source as the evidence:
+  - A CycloneDDS reader starts a VOLATILE writer at its first HEARTBEAT and dropped the samples
+    that followed the match — the writer greets the reader with an empty HEARTBEAT first.
+  - A pre-emptive ACKNACK answered with a sample already sent cost a retransmission for every
+    reader that matched before a write (case G: 16 and 120 DATA_FRAGs instead of 12 and 90) —
+    the writer answers only a reader that was sent none (`blood-rtps` 0.3.0).
+  - A HEARTBEAT answered at once asked for fragments still on the way and CycloneDDS re-sent
+    them — the answer waits for the response delay (`blood-rtps` 0.3.0). The SEDP readers keep
+    answering at once: a peer sends its endpoint history only after the SEDP readers' ACKNACK,
+    and with the delay there too the Blood reader of case H matched 700 ms late and lost the
+    samples written in the meantime — nine datagrams decoded whole, none applied, recovered by
+    repair (90 DATA_FRAGs); now 9 DATA_FRAGs and nothing sent again.
+
+### Changed
+- `Options` has a new field, `response_delay_ns`; every literal names it.
+- The dependencies are declared by tag: `blood-rtps` v0.3.0, `blood-udp` v0.2.0, `blood-cdr`
+  v0.1.1 (`docs/evidence/m3-publish.log`).
+
 ## [0.1.1] - 2026-12-30
 
 The library of 0.1.0 unchanged; the README's install recipe corrected.

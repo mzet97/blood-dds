@@ -15,9 +15,11 @@ Built on three reusable Blood packages, each written for this project and publis
 
 ## Status
 
-Pre-alpha, milestone **M2** done: two Blood programs discover each other (SPDP by unicast),
-match (SEDP), exchange typed samples reliably or best-effort, and survive a peer that restarts
-under a new GUID; the same programs exchange samples with CycloneDDS 0.11 in both directions.
+Pre-alpha, milestone **M3** done: two Blood programs discover each other (SPDP by unicast),
+match (SEDP), exchange typed samples reliably or best-effort, survive a peer that restarts
+under a new GUID, exchange samples too large for one datagram (`DATA_FRAG`, re-assembly, repair
+fragment by fragment) and serve a reader that arrives late from a TRANSIENT_LOCAL writer's
+history; the same programs do all of this with CycloneDDS 0.11 in both directions.
 Nothing here is a conformance claim: requirement-by-requirement evidence lives in
 [docs/conformance.md](docs/conformance.md), the interop matrix in [docs/interop.md](docs/interop.md),
 the current state in [STATUS.md](STATUS.md).
@@ -124,12 +126,22 @@ match samples {
 ```
 
 `read` keeps what `take` removes. `Options` names the domain, the interface address, the first
-participant index, the lease and the periods of announcement and HEARTBEAT (`Options.defaults()`
-is domain 0 on `127.0.0.1`, index 0, a 20 s lease, an announcement every 3 s and a HEARTBEAT
-every second). `write` returns `Err` naming the policy when the QoS of the two ends do not
-fit. A function that calls these declares the host services it needs — `needs { std.sys.Net,
-std.sys.Poll, std.sys.Clock, std.sys.Stdio }` — and a program that runs two participants on one
-thread pumps each of them in turn; the examples do exactly that.
+participant index, the lease, the periods of announcement and HEARTBEAT, and
+`response_delay_ns` — `R::heartbeatResponseDelay` of the readers of user data
+(`blood_rtps.HEARTBEAT_RESPONSE_DELAY_NS`, the norm's 500 ms): how long a reader waits before
+answering a HEARTBEAT, with what is missing at the end of it, so that the last datagrams of a
+large sample, which a small HEARTBEAT can overtake, are in before it asks; 0 answers at once.
+`Options.defaults()` is domain 0 on `127.0.0.1`, index 0, a 20 s lease, an announcement every 3 s
+and a HEARTBEAT every second. `write` returns `Err` naming the policy when the QoS of the two
+ends do not fit. A function that calls these declares the host services it needs — `needs {
+std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio }` — and a program that runs two
+participants on one thread pumps each of them in turn; the examples do exactly that.
+
+A sample may be as large as 1 MiB. One that does not fit a datagram travels as `DATA_FRAG`s of
+1344 octets, one a datagram, and is re-assembled by the reader whatever the arrival order; a
+fragment that does not arrive is asked for by `NACK_FRAG` and the sample arrives whole and once.
+A `TRANSIENT_LOCAL` writer (depth `KEEP_LAST n`) keeps its last `n` samples for a reader that
+matches later; a `VOLATILE` one owes a late reader nothing from before the match.
 
 ## Interoperating with CycloneDDS
 
@@ -138,18 +150,19 @@ The examples speak the contract of the interoperability test (type `InteropTestM
 `DDS_PUB_COUNT`). On a host where the SPDP multicast port cannot be shared, CycloneDDS needs a
 fixed participant index and the Blood port as a peer; [docs/interop.md](docs/interop.md) has
 the configuration, the variables of the examples and the results of the matrix (Blood → Blood,
-CycloneDDS → Blood, Blood → CycloneDDS, what must not match, a restarted peer).
+CycloneDDS → Blood, Blood → CycloneDDS, what must not match, a restarted peer, and — with the
+`large_pub`/`large_sub` examples — samples of 5000 and 40000 octets and a late TRANSIENT_LOCAL
+reader, in every pairing).
 
 ## Install
 
-`blood_dds` is published at `v0.1.1` (the library of `v0.1.0`; that tag's README had an install
-recipe that stops at the first command) and depends on the published libraries by tag, so
+`blood_dds` is published at `v0.2.0` and depends on the published libraries by tag, so
 everything resolves from GitHub:
 
 ```sh
 blood pkg add github:mzet97/blood-udp@v0.2.0 --name blood_udp --caps .Net,.Clock
-blood pkg add github:mzet97/blood-dds@v0.1.1 --name blood_dds --caps .Net,.Clock
-blood pkg add github:mzet97/blood-rtps@v0.2.0 --name blood_rtps
+blood pkg add github:mzet97/blood-dds@v0.2.0 --name blood_dds --caps .Net,.Clock
+blood pkg add github:mzet97/blood-rtps@v0.3.0 --name blood_rtps
 blood pkg add github:mzet97/blood-cdr@v0.1.1 --name blood_cdr
 blood pkg lock
 ```
@@ -163,7 +176,7 @@ and adds nothing. Declared directly, no `Grant` is needed (a direct dependency c
 one). `blood_rtps` and `blood_cdr` are direct dependencies too: the API shows `blood_rtps.Guid`
 and `Locator`, a type is implemented over `blood_cdr`, and Blood 0.0.26 refuses a reference to
 a package that is not declared. A clean consumer doing exactly this, from GitHub, is in
-[docs/evidence/m2-publish.log](docs/evidence/m2-publish.log).
+[docs/evidence/m3-publish.log](docs/evidence/m3-publish.log).
 
 The other form the language accepts is a hand-written manifest: `Dep { name: "blood_dds", …,
 caps: [.Clock, .Net] }` with `grants: [Grant { via: ["blood_dds", "blood_udp"], caps: [.Clock,
@@ -186,22 +199,26 @@ See [docs/environment.md](docs/environment.md) for the verified platform facts.
 ```sh
 blood check
 blood lint
-blood test                      # 35 tests: 32 of the library, 3 of the example types
+blood test                      # 46 tests: 42 of the library, 4 of the example types
 blood test --seeds 0:64
 blood test --engine native
 blood test --release
-bash docs/evidence/run-m2.sh gate       # the gate of the four packages
-bash docs/evidence/run-m2.sh case-b     # Blood -> Blood, three times (builds nothing: run build first)
+bash docs/evidence/run-m3.sh gate       # the gate of the four packages
+bash docs/evidence/run-m3.sh case-g     # Blood -> Blood, 5000 and 40000 octets, three times each (run build first)
 ```
 
 ## Known limitations
 
-- Nothing larger than a UDP datagram: a sample above 1472 octets does not cross a MTU-1500
-  path and is not fragmented (M3).
+- A writer packs one fragment a datagram (1344 octets; § 8.4.14.1 recommends concatenating as
+  many as fit — the reader takes any number), and no datagram exceeds 1472 octets, the most an
+  MTU-1500 path carries. Re-assembly holds at most 4 incomplete samples at once, for 30 s.
 - No keys, no instances, no dispose through the typed API (M4). QoS are reliability, durability
   and KEEP_LAST depth; there are no conditions, no `WaitSet`, no listeners.
-- User data is VOLATILE: a reader that matches after the writer began gets nothing from before
-  the match. Only the discovery streams are transient-local.
+- Only a `TRANSIENT_LOCAL` writer serves a reader that matches after it began: a `VOLATILE` one
+  owes a late reader nothing from before the match.
+- The ACKNACK a reader sends at once when a gap appears can ask for fragments still on the way
+  when a small sample overtakes a large one; the next HEARTBEAT, answered after the response
+  delay, asks for what is really missing.
 - Discovery is by unicast: a Blood participant announces to configured peers and to the
   participants it has learned; it does not listen on the SPDP multicast port (Blood 0.0.26
   cannot share a UDP port between two sockets, ENV-14).
@@ -215,7 +232,7 @@ bash docs/evidence/run-m2.sh case-b     # Blood -> Blood, three times (builds no
 
 - [Architecture](docs/architecture.md) — dependencies, resources, transitions, limits, decisions.
 - [Conformance](docs/conformance.md) — requirement, clause, module, test, state, evidence.
-- [Interoperability](docs/interop.md) — pinned references, commands, matrix A–F results.
+- [Interoperability](docs/interop.md) — pinned references, commands, matrix A–K results.
 - [Environment](docs/environment.md) — platform capabilities observed by compiled probes.
 - [Evidence](docs/evidence/) — logs of every gate, exchange, audit and publication.
 

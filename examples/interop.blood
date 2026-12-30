@@ -38,7 +38,7 @@ pub struct Config {
     pub index: u32
     pub reliable: bool
     /// TRANSIENT_LOCAL when true, VOLATILE when false: a late reader of a TRANSIENT_LOCAL
-    /// writer gets the samples written before it matched (DDS 1.4 § 2.2.3.16).
+    /// writer gets the samples written before it matched (DDS 1.4 § 2.2.3.4).
     pub transient_local: bool
     /// An extra destination to announce to.
     pub peer: Option<(std.sys.Ipv4Addr, u32)>

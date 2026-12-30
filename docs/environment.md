@@ -351,6 +351,76 @@ corrected in the code and the documents: `AckNack` is § 8.3.8.1 (not 8.3.8.4, w
 `InfoDestination` is § 8.3.8.8 (not 8.3.5.3, which is `ProtocolVersion`), and the user ports are
 in Table 9.16 (there is no "Table 9.8").
 
+The DDS clause numbers are read the same way: `https://www.omg.org/spec/DDS/1.4/PDF` is a
+1,830,440-octet PDF (180 pages, `CreationDate Mon Nov 9 05:45:23 2015`), kept as
+`~/blooddds-lab/spec/dds14.txt`. One number written from memory was wrong: a late reader of a
+TRANSIENT_LOCAL writer was cited as "§ 2.2.3.16", which is `LIFESPAN`; `DURABILITY` is § 2.2.3.4
+(offered ≥ requested, `VOLATILE < TRANSIENT_LOCAL < TRANSIENT < PERSISTENT`), `RELIABILITY`
+§ 2.2.3.14, `HISTORY` § 2.2.3.18. The tables read for M3 in the RTPS text: Table 8.40
+(`AckNack`), 8.44 (`Heartbeat`: the Final flag says whether the Reader is required to respond),
+8.45 (`HeartbeatFrag`), 8.50 (`NackFrag`), 8.77 ("Transitions for Reliable reader behavior with
+respect to a matched writer": T2 on a HEARTBEAT, T5 `after(R::heartbeatResponseDelay)`, T7
+`ready`), `R::heartbeatResponseDelay` default 500 ms, `W::nackResponseDelay` 200 ms; § 8.4.14.1
+"Large Data" (the fragment size is fixed per writer and ≤ 65536; a `NackFrag` only in response to
+a `Heartbeat` or `HeartbeatFrag`; "it is recommended that implementations concatenate as many
+fragments as possible into a single DataFrag message"); § 8.4.2.1 "The timing characteristics of
+all implementations must be tunable"; § 8.7.2.2 "volatile and transient-local durability do not
+affect the RTPS protocol".
+
+### Large datagrams on the address of the laboratory (M3, ENV-27)
+
+`probe_mtu` measured 1472 octets on `127.0.0.1` (ENV-17) and the writer was sized to it. A
+second probe, `blood-udp/examples/probes/burst.blood` (commit `e06288a`), sends datagrams of
+1472, 5100, 13220, 13524, 13536, 40000 and 65000 octets — alone, three back to back, and three
+read 200 ms late — five times each, from one address of the host to another, and reads back what
+crossed:
+
+| Address | Route | MTU | Result |
+|---|---|---|---|
+| `10.255.255.254` | `ip route get` → `dev lo` | 65536 | every size crosses, 5 of 5 at each, alone and three back to back; three sent and read 200 ms late all arrive |
+| `127.0.0.1` | `loopback0` | 1500 | nothing above 1472 crosses while every send succeeds |
+
+So the 1472-octet limit is the loopback interface's, not the laboratory address's: a reader on
+`10.255.255.254` receives CycloneDDS's datagrams of 13536 octets whole. During a run of case H
+the kernel's UDP counters (`/proc/net/snmp`, before and after) show `InDatagrams` 327 → 505 with
+`InErrors`, `RcvbufErrors` and `InCsumErrors` at 0 throughout, and `rmem_default` is 212992 —
+nothing is dropped by the kernel. The writer keeps 1472 all the same: what it sends must cross a
+real network too.
+
+### CycloneDDS as the other side of large data (M3, ENV-24 … ENV-26, ENV-28)
+
+Read in the pinned source (0.11, `cyclonedds-rust/vendor/cyclonedds/src/core/ddsi/src`) and seen
+on the wire of cases G–K:
+
+- **First HEARTBEAT of a writer** (`ddsi_receive.c`, line 1317): `if (!pwr->have_seen_heartbeat)
+  { gap_end_seq = lastseq + 1; … }` — a GAP is noted for everything up to `lastSN + 1`, the way
+  CycloneDDS starts a VOLATILE reader. Data sent before the first HEARTBEAT is dropped. The Blood
+  writer greets a reader with an empty HEARTBEAT as it matches (ENV-24).
+- **History to a new reader** (`ddsi_endpoint_match.c`, `ddsi_writer_add_connection`): for a
+  reliable reader `pretend_everything_acked = false` — the writer sends its history after the
+  reader's ACKNACK, not on connecting; a durable writer's depth is `durability_service.history.depth`
+  (`dds_whc.c`, ENV-25).
+- **Heartbeat flags and delays** (`ddsi__protocol.h`: `DDSI_HEARTBEAT_FLAG_FINAL 0x02`,
+  `…_LIVELINESS 0x04`; `ddsi_hbcontrol.c` sets Final when no answer is required;
+  `ddsi_receive.c`: `if (!(flags & FINAL)) wn->ack_requested = 1`; on a `HeartbeatFrag` the
+  acknack is rescheduled at now + `nack_delay`, "don't rush it"; `ddsi_acknack.c` sends a NACK at
+  once only if `nack_delay` passed since the last one). Dumped by CycloneDDS itself at its start
+  (`<Tracing><Verbosity>config</Verbosity>`, `m3-lab.log`): `FragmentSize` 1344 B,
+  `MaxMessageSize` 14720 B, `MaxSampleSize` 2147483647 B, `AckDelay` 10 ms, `NackDelay` 100 ms,
+  `PreEmptiveAckDelay` 10 ms, `HeartbeatInterval` 100 ms (5 ms to 8 s), `DefragReliableMaxSamples`
+  16, `MaxFragsRexmitSample` 1.
+- **How it fragments** (`ddsi_transmit.c`): the synchronous path packs `max_msg_size /
+  fragment_size` = 10 fragments a message; the asynchronous path one a message with a
+  `HeartbeatFrag` after each non-final one; `ddsi_create_fragment_message` (line 127) emits a
+  **DATA** when the fragments asked for cover the sample (`fragging = (nfrags * fragment_size <
+  size)`) — so a 5000-octet sample travels whole (ENV-26). A repair sends one fragment a datagram.
+- **The SEDP answer** (ENV-28): the endpoint announcements of a CycloneDDS participant to a new
+  reliable reader follow that reader's ACKNACK (the rule above applied to the SEDP writers). The
+  Blood reader, its SEDP readers waiting `heartbeatResponseDelay` (500 ms), matched the Rust
+  writer 700 ms late in case H; the trace with `DDS_TRACE=1` showed the three samples' nine
+  datagrams decoded whole and `offered=0 done=0 held=0 … matched=0` while they arrived. With the
+  SEDP readers answering at once, `offered=9 done=3` and `in 9 DATA_FRAGs`.
+
 ## Language facts observed in M1 (Blood 0.0.26)
 
 Each item below cost a failed `blood check` or a probe; the probes were scratch packages and
@@ -548,6 +618,50 @@ Facts added while making the two implementations meet (M2, continued):
 - **A commit message with an em dash is stored as UTF-8**; the console shows mojibake for it
   only after `wsl.exe` has run in the same terminal (`git log --format=%B | od -c` to check).
 
+## Language facts observed in M3 (Blood 0.0.26)
+
+Each cost a failed `blood check`, a failed lowering or a run that disagreed with the reading of
+the code:
+
+- **Constructors are called with a dot:** `Vec.new<T>()`, `Vec.filled<T>(n, v)`,
+  `Vec.with_capacity<T>(n)`; `Vec::new` is refused as `a path uses dots`. The toolchain's
+  formatter writes the dotted form; write it that way.
+- **Enum variants are dotted too:** `.Ok(m)`, `.Some(x)`, `.None` — in patterns and in
+  expressions. `Option<T>.None` is the fully qualified form where a type is needed.
+- **`?` applies only to a call that `fails`:** a `Result` *value* cannot be `?`ed. Pattern:
+  `let parsed: Result<std.sys.Ipv4Addr, std.Malformed> = try { std.sys.Ipv4Addr.parse(text)? }`
+  then `match`; or make the helper `fails { … }` and let the `?` through.
+- **Interpolating a call needs braces:** `"${fn(x)}"` — `"$fn(x)"` interpolates nothing useful;
+  in a `let` with a string literal the same form is the only one accepted.
+- **An untyped literal is refused where a type is required:** `let repeats: u64 = 5`, not
+  `let repeats = 5` (`untyped_literal`).
+- **Test files share one namespace with the package:** two helpers of the same name in two test
+  files are `duplicate_definition`; a package-private function is reached from a test file with
+  the package prefix (`blood_dds.sedp_reader_entity`, `unbound_name` otherwise).
+- **Iterating a `Vec` of structs yields views:** pushing one into another `Vec` takes
+  `d.clone()`; `move` on a view is `convention_mismatch`.
+- **A struct is rebuilt with every field** (`missing_struct_field` otherwise) — `take()` of
+  `ReliableReader` lists all of them; a struct literal needs every field too (`Options`,
+  `Config`).
+- **`needs` propagate to the callers** (`service_wiring`): `eprintln` in a helper puts
+  `std.sys.Stdio` on everything that calls it. Diagnostics that print from inside the runtime
+  make the whole API demand `Stdio`; record into a field of the participant instead.
+- **An empty array literal as an argument inside a loop body fails to lower:** `f([], …)` in a
+  `for` body is `[lower] unsupported ownership: LenderKilled … give a temporary value`; bind the
+  action to a name before, or unroll.
+- **The entry point of a package is named with its namespace:** `blood build
+  blood_udp_examples.probe_burst.main`; `pub fn main` in any namespace builds as
+  `<namespace>.main`.
+- **`Participant.replies(p, now)` on a free function** is refused ("no trait impl providing…"):
+  a free `fn` is called as `replies(mut p, now)`; only `pub fn Participant.x` is a method.
+- **Changing a core signature is first an `argument_arity_mismatch` in every test that calls
+  it** — the red of a TDD cycle, not a lowering error; `ReliableReader.take()` and a `@derive(Copy)`
+  struct keep a field that a method on a view cannot add.
+- **Harness notes:** `gate.sh <repo> --seeds 0:64` splits the mode (`$@` unquoted) and exits 2
+  — use `modes.sh <repo…>`; a foreground `sleep` of 25 s or more is refused by the harness, so
+  a long run goes to the background and its log is read afterwards; `perl -0pi` edits in place
+  under WSL but is not idempotent — restore from a kept copy before the second run.
+
 ## Build performance on `/mnt/d` (drvfs)
 
 `blood check && blood lint && blood test && blood build` per package took 1.6–2.3 s on the
@@ -570,5 +684,9 @@ to read never returns. The M1 gate, the two-process exchange, the independence a
 clean-consumer check are reproduced by `bash docs/evidence/run-m1.sh [gate|loopback|audit|publish]`
 (see the script for what each one records). The M2 gate of the four packages, the CycloneDDS
 laboratory, the interop matrix and its audit are reproduced by `bash docs/evidence/run-m2.sh
-[gate|lab|build|audit|case-a|case-b|case-c|case-d|case-e|case-f|publish]`. The normative text is
-fetched as described above.
+[gate|lab|build|audit|case-a|case-b|case-c|case-d|case-e|case-f|publish]`. The M3 gate, the
+large-data matrix, CycloneDDS's configuration dump and the audit are reproduced by `bash
+docs/evidence/run-m3.sh [gate|lab|build|audit|case-g|case-h|case-i|case-j|case-k|publish]`. The
+burst probe is `cd /mnt/d/TI/git/blood-udp/examples && blood build
+blood_udp_examples.probe_burst.main -o ~/blooddds-lab/bin/probe_burst && BLOOD_PROBE_ADDR=10.255.255.254
+~/blooddds-lab/bin/probe_burst`. The normative texts are fetched as described above.

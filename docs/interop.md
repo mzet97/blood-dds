@@ -230,6 +230,88 @@ portrange 7400-7699"` around each run and prints the RTPS frames and the DATA su
 decoded by the dissector. Until then, case D is recorded as "exit 0 and validated by the
 recipient", never as "seen on the wire".
 
+## M3 — large data and a late TRANSIENT_LOCAL reader: cases G–K
+
+The examples `large_pub`/`large_sub` exchange `LargeTestMessage` — an id and a sequence of
+octets, 5000 or 40000 of them — written as `DATA_FRAG`s of `blood_dds.FRAGMENT_SIZE` (1344
+octets) when the sample does not fit one datagram. The subscriber checks the id order, the
+length, every octet (`octet i is (id + i) & 0xff`) and the marker, and ends by counting the
+`DATA_FRAG` submessages it re-assembled from: the fragments sent, when nothing was repaired.
+
+```sh
+bash docs/evidence/run-m3.sh lab        # CycloneDDS's own dump of its configuration, and the facts of its source
+bash docs/evidence/run-m3.sh build      # builds large_pub, large_sub, interop_pub, interop_sub; readelf
+bash docs/evidence/run-m3.sh case-g     # Blood -> Blood, 5000 and 40000 octets, three times each
+bash docs/evidence/run-m3.sh case-h     # Rust publisher -> Blood subscriber, the same
+bash docs/evidence/run-m3.sh case-i     # Blood publisher -> Rust subscriber, the same; I3/40000 traced
+bash docs/evidence/run-m3.sh case-j     # a TRANSIENT_LOCAL reader two seconds late, every pairing, twice; a VOLATILE control
+bash docs/evidence/run-m3.sh case-k     # CycloneDDS as the fragmenter: its configuration, and the Blood reader's count
+bash docs/evidence/run-m3.sh gate | audit | publish
+```
+
+Each target writes `m3-<target>.log` with the commands, the outputs and the exit statuses.
+Besides the variables of the table above, the large-data examples read:
+
+| Variable | Read by | Meaning (default) |
+|---|---|---|
+| `DDS_PAYLOAD_BYTES` | both | octets of payload a sample (5000; 1 to 1048576) |
+| `DDS_DURABILITY` | both | `volatile` or `transient-local` (`volatile`): a TRANSIENT_LOCAL reader that matches a TRANSIENT_LOCAL writer after it wrote gets the history |
+| `DDS_MATCH_MS` | publisher | how long to wait for a reader (15000; 0 writes at once — the way to write before a reader exists) |
+| `DDS_INTERVAL_MS` | publisher | between two samples (200: a large sample is many datagrams) |
+| `DDS_HOLD_MS` | publisher | how long to run after the marker (3000): the window in which a late reader gets the history |
+| `DDS_START_DELAY_MS` | subscriber | how long to wait before its participant exists (0): the way to be a late reader |
+
+### Matrix of M3
+
+Every run used fresh processes and a topic of its own (`m3-<epoch>-<pid>`), in domain 37, on
+`10.255.255.254`, at BloodDDS `36b1e6a` (blood-rtps `a015d61`, blood-udp `e06288a`).
+
+| Case | Publisher → subscriber | Runs | Result | Evidence |
+|---|---|---|---|---|
+| G | Blood → Blood | ×3 each size | **PASS** — G1–G3/5000: publisher exit 0, `OK: wrote 3 samples of 5000 octets and the marker`; subscriber exit 0, `OK: received all 3 samples … in 12 DATA_FRAGs`. G1–G3/40000: `in 90 DATA_FRAGs` — 4 and 30 fragments a sample, nothing sent again | `docs/evidence/m3-case-g.log` |
+| H | Rust → Blood | ×3 each size | **PASS** — H1–H3/5000: `in 0 DATA_FRAGs` (one DATA from CycloneDDS, ENV-26); H1–H3/40000: `in 9 DATA_FRAGs` — three datagrams of 10 fragments a sample, taken as they come: no NACK_FRAG, no retransmission | `docs/evidence/m3-case-h.log` |
+| I | Blood → Rust | ×3 each size | **PASS** — I1–I3/5000 and I1–I3/40000: publisher exit 0, Rust subscriber exit 0, `OK: received all 3 samples of N octets and the marker`; I3/40000 traced at `finest`: 30 single-fragment DATAFRAGs a sample, an ACKNACK confirming after each HEARTBEAT (`F#2:2/0`, `F#3:2/0`), no NACKFRAG | `docs/evidence/m3-case-i.log` |
+| J | TRANSIENT_LOCAL, reader two seconds late | 4 pairings ×2 + control | **PASS** — the publisher writes at once (`DDS_MATCH_MS=0`) and holds six seconds; the reader's participant appears two seconds after its process starts. J1.1–J1.4 and J2.1–J2.4: exit 0 and 0 in all eight, `OK: received all 3 samples of 5000 octets and the marker` (a Blood reader `in 12 DATA_FRAGs`); J5, a VOLATILE reader late: `TIMEOUT: received 0 of 3 without the marker`, exit 1 — the control | `docs/evidence/m3-case-j.log` |
+| K | CycloneDDS as the fragmenter | 1 + 1 | **PASS** — K1: 40000 octets from CycloneDDS, `in 9 DATA_FRAGs`; its configuration as it dumps it: `FragmentSize` 1344 B, `MaxMessageSize` 14720 B, `NackDelay` 100 ms, `AckDelay` 10 ms, `HeartbeatInterval` 100 ms, `MaxFragsRexmitSample` 1. K2: Blood → Blood, 30 DATA_FRAGs a sample, 90 received | `docs/evidence/m3-case-k.log` |
+
+### What the attempts found
+
+Each finding was made against the pinned CycloneDDS 0.11 and is recorded as an ENV row in
+`docs/conformance.md`; each changed the Blood side, never the peer.
+
+- **A CycloneDDS reader starts a VOLATILE writer at its first HEARTBEAT** (ENV-24):
+  `ddsi_receive.c` notes a GAP for everything up to `lastSN + 1` on the first HEARTBEAT of a
+  writer, so data that precedes it is dropped. The Blood writer now greets a reader with an
+  empty HEARTBEAT (firstSN = lastSN + 1) as it matches, on the reader's own locator; a
+  TRANSIENT_LOCAL writer sends none, since its reader asks for the history (REL-07).
+- **A CycloneDDS writer sends a new reliable reader its history only after that reader's
+  ACKNACK** (ENV-25): `ddsi_writer_add_connection` pretends nothing acked for a reliable reader;
+  its durable depth is `durability_service.history.depth`. The Blood reader of a TRANSIENT_LOCAL
+  writer answers the greeting and gets the history (case J1.3).
+- **The answer to a HEARTBEAT waits for the response delay — but not on the SEDP readers**
+  (ENV-28). With `heartbeatResponseDelay` (500 ms) on every reader, the Blood reader of case H
+  matched 700 ms late: the peer's endpoint announcements follow the SEDP readers' ACKNACK, and
+  the samples written in the meantime reached a participant that had no reader state for the
+  writer — nine datagrams decoded whole, none applied, `offered=3 done=0 held=3` after the
+  repairs began, 90 DATA_FRAGs in the end. The SEDP readers now answer at once and the delay
+  applies to the readers of user data: H1–H3/40000 take the nine datagrams as they come.
+- **A HEARTBEAT_FRAG follows its datagram closely** (REL-06): answered at once, it produced a
+  NACK_FRAG for fragments still on the way — CycloneDDS re-sent every one (a repair of 20
+  fragments a sample at 40000 octets). It now arms the same deferred answer a HEARTBEAT does.
+- **A pre-emptive ACKNACK answered with a sample already sent** cost a retransmission for
+  every reader that matched before a write (G: 16 and 120 DATA_FRAGs instead of 12 and 90);
+  the writer now records the newest number it sent each reader and answers only a reader that
+  was sent none (REL-07).
+- **CycloneDDS packs 10 fragments a datagram and sends a DATA for a sample that fits its
+  fragment budget** (ENV-26): `MaxMessageSize` 14720 B over `FragmentSize` 1344 B, and
+  `ddsi_create_fragment_message`'s `fragging = (nfrags * fragment_size < size)`. The Blood
+  reader re-assembles any number of fragments a submessage (DDS-04); the Blood writer sends one
+  fragment a datagram, within the 1472 octets every path carries.
+- **The kernel carries more than 1472 octets on the laboratory's address** (ENV-27): every
+  size up to 65000 crosses `10.255.255.254` (`lo`, MTU 65536), alone and back to back; the
+  1472 limit is `loopback0`'s. The writer keeps the smaller ceiling: what it sends must cross a
+  real network too.
+
 ## Constraints established before the first run (M1, revised in M2)
 
 These are platform facts, each measured and recorded in `docs/environment.md`; they shape how
@@ -244,8 +326,10 @@ the matrix is run.
   arrives through `loopback0`, and `127.0.0.1` is routed exactly there on this host.
 - **A fixed participant index on the CycloneDDS side** (ENV-22), and a peer: see above.
 - **Datagram ceiling of 1472 octets** on any MTU-1500 path, the loopback included; a larger
-  UDP datagram is dropped silently. The matrix uses samples of a few dozen octets; anything
-  larger needs RTPS fragmentation (M3).
+  UDP datagram is dropped silently there. (On `10.255.255.254`, delivered on `lo`, the kernel
+  carries up to 65000 octets — ENV-27 — but the writer keeps the smaller ceiling.) Since M3 a
+  sample that does not fit travels as `DATA_FRAG`s of 1344 octets, one a datagram; the matrix of
+  M2 uses samples of a few dozen octets.
 - **No arrival order at all, not even within one sending socket at a burst** (ENV-18, ENV-23);
   the subscriber checks sequence numbers per writer and the set of samples, never the
   interleaving.

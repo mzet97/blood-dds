@@ -47,24 +47,99 @@ blood_dds  ──►  blood_cdr   (XCDR serialization)
 | Package | Provides | Tests |
 |---|---|---|
 | `blood_cdr` 0.1.1 | XCDR1 `Writer`/`Reader`: encapsulation LE `00 01 00 00`/BE `00 00 00 00`, the padding count in the options (XTypes 1.3 § 7.6.3.1.2), alignment, primitives, bounded strings, sequences; every length validated before it is read | 18 (vectors § 5.1 LE and BE, truncation sweep, options, seeded round trip) |
-| `blood_rtps` 0.2.0 | Wire types (`Guid`, `EntityId`, `Locator`, `SequenceNumber(Set)`, `Time`, `VendorId`), the RTPS header, every submessage kind of the protocol (DATA, HEARTBEAT, ACKNACK, GAP, INFO_SRC/DST/TS/REPLY, PAD, and the frag kinds as octets), parameter lists, the default ports of Tables 9.15 and 9.16; `decode`/`encode`. **Reliability as pure transitions** (`state.blood`): `ReliableWriter` (bounded history, per-reader proxies, `write`/`write_change`, `on_timer`, `on_acknack`, `entry`, `reader_starts_from`), `ReliableReader` (in-order delivery above a gap, `on_data`/`on_change`, `on_heartbeat`, `on_gap`, `missing`, `take`), `Action` and `action_submessage`; `Sample.kind` | 41 (vector § 5.2, truncation sweep 0..63, both byte orders, seeded mutation; repair after ACKNACK and HEARTBEAT, GAP, the pre-emptive ACKNACK, a gap wider than one bitmap, late reader, window limits, both peers driven over encoded datagrams, seeded random losses) |
+| `blood_rtps` 0.3.0 | Wire types (`Guid`, `EntityId`, `Locator`, `SequenceNumber(Set)`, `FragmentNumberSet`, `Time`, `VendorId`), the RTPS header, every submessage kind of the protocol (DATA, DATA_FRAG, HEARTBEAT, HEARTBEAT_FRAG, ACKNACK, GAP, NACK_FRAG, INFO_SRC/DST/TS/REPLY, PAD), parameter lists, the default ports of Tables 9.15 and 9.16; `decode`/`encode`. **Reliability as pure transitions** (`state.blood`): `ReliableWriter` (bounded history, per-reader proxies, `write`/`write_change`, `on_timer`, `on_acknack`, `on_nackfrag`, `entry`, `fragment`, `set_fragmentation`, `reader_starts_from`, `greet`), `ReliableReader` (in-order delivery above a gap, `on_data`/`on_change`, `on_data_frag`, `on_heartbeat`, `on_heartbeat_frag`, `on_gap`, `on_timer`, `expire`, `missing`, `set_reassembly_limits`, `set_response_delay`, `take`), `Action` (with `DataFrag`, `HeartbeatFrag`, `NackFrag`) and `action_submessage`; `Sample.kind`, `FragStats` | 67 (`types_tests` 9, `wire_tests` 23 with the three fragment kinds, `state_tests` 18, `fragment_tests` 17: fragment count and offset, DATA_FRAGs in order, re-assembly in any order, NACK_FRAG on HEARTBEAT and HEARTBEAT_FRAG after the response delay, a HEARTBEAT that overtakes fragments, the writer's answer within a bound, expiry and the bounds of re-assembly, GAP, the first fragment's inline QoS, seeded random fragment losses and a wire round trip) |
 | `blood_udp` 0.2.0 | `recv_one` (classified receive), `recv_all` (drain with offsets), `Reactor` (sockets and `std.sys.TimerHeap` timers on one `Poll`); **the simulated network** (`sim.blood`): `Network` with endpoints, inboxes of a capacity, a wire with due times, and a fault plan (`lose_next`, `duplicate_next`, `delay_next`, `hold_next`, `lose_next_with`, `link_down`/`link_up`); nothing is delivered until `advance_to` | 14 (6 on real loopback sockets, 8 on the simulator: loss, duplication, delay, hold, reordering, saturation, link cut, seeded loss) |
-| `blood_dds` 0.1.0 | **QoS** (`qos.blood`: reliability, durability, KEEP_LAST depth; `compatible`), **parameter lists** (`plist.blood`), **discovery data** (`discovery.blood`: SPDP and SEDP payloads as `PL_CDR_LE`), **the participant as pure transitions** (`participant.blood`, `endpoints.blood`, `endpoints_remote.blood`, `samples.blood`, `receive.blood`, `protocol.blood`, `timers.blood`, `traffic.blood`): `Participant.new(config)`, `add_writer`/`add_reader`/`remove_endpoint`, `write`, `read`/`take`, `matched`, `on_timer(now_ns)`, `on_datagram(bytes, from) -> Vec<Datagram>`; **the runtime adapter** (`runtime.blood`): `DomainParticipant`, a `linear struct` that owns the metatraffic and user sockets of its index and one `Poll` — `open(opts, peers)`, `poll(max_wait_ns)`, `wait_for_match(endpoint, timeout_ns)`, `close`; **the typed API** (`dds.blood`): `trait TypeSupport` and `Topic<T>`, `DataWriter<T>`, `DataReader<T>`, `Sample<T>`, `Publisher`/`Subscriber`; the interop examples `interop_pub`/`interop_sub` and the explicit-destination examples of M1 | 35 — 32 in the library and 3 in `examples/types.blood`; the list by file follows the table |
+| `blood_dds` 0.2.0 | **QoS** (`qos.blood`: reliability, durability, KEEP_LAST depth; `compatible`), **parameter lists** (`plist.blood`), **discovery data** (`discovery.blood`: SPDP and SEDP payloads as `PL_CDR_LE`), **the participant as pure transitions** (`participant.blood`, `endpoints.blood`, `endpoints_remote.blood`, `samples.blood`, `receive.blood`, `protocol.blood`, `timers.blood`, `traffic.blood`): `Participant.new(config)`, `add_writer`/`add_reader`/`remove_endpoint`, `write`, `read`/`take`, `matched`, `on_timer(now_ns)`, `on_datagram(bytes, from) -> Vec<Datagram>`, `reply_due`; `traffic.blood` cuts a write into datagrams of at most `MAX_MESSAGE_SIZE` (1472) as `DATA_FRAG`s of `FRAGMENT_SIZE` (1344), the HEARTBEAT of the write following them; **the runtime adapter** (`runtime.blood`): `DomainParticipant`, a `linear struct` that owns the metatraffic and user sockets of its index and one `Poll` — `open(opts, peers)`, `poll(max_wait_ns)`, `wait_for_match(endpoint, timeout_ns)`, `close`; `Options.response_delay_ns`; **the typed API** (`dds.blood`): `trait TypeSupport` and `Topic<T>`, `DataWriter<T>`, `DataReader<T>`, `Sample<T>`, `Publisher`/`Subscriber`; the interop examples `interop_pub`/`interop_sub`, the large-data examples `large_pub`/`large_sub` and the explicit-destination examples of M1 | 46 — 42 in the library and 4 in `examples/types.blood`; the list by file follows the table |
 
-The 35 tests of the last row, by file: `plist_tests.blood` 3 (QoS compatibility, every kind of
+The 46 tests of the last row, by file: `plist_tests.blood` 3 (QoS compatibility, every kind of
 parameter value, the hand-built SPDP vector); `discovery_tests.blood` 4 (the SPDP and SEDP
 payloads, the writer announcement CycloneDDS 0.11 writes, the reliability kinds on the wire);
-`sim_tests.blood` 3 and `sim2_tests.blood` 10 (on the simulator: discovery by unicast,
+`sim_tests.blood` 3 and `sim2_tests.blood` 11 (on the simulator: discovery by unicast,
 matching, reliable and best-effort delivery, lost SEDP announcement repaired, lost sample
 repaired, late participant, lease expiry, SPDP and SEDP withdrawals, restart under a new GUID,
-KEEP_LAST depth, QoS mismatch, duplicate, one writer two readers, INFO_DST on every datagram);
+KEEP_LAST depth, QoS mismatch, duplicate, one writer two readers, INFO_DST on every datagram,
+the SEDP readers answering at once); `frag_tests.blood` 9 (large samples as DATA_FRAGs within
+1472 octets, the HEARTBEAT on the reader's locator, a fragment lost and repaired, the
+re-assembly time, a HEARTBEAT overtaking fragments, another writer's fragments, BEST_EFFORT,
+TRANSIENT_LOCAL against VOLATILE, the greeting of a reader that matches first);
 `dds_tests.blood` 6 (the M1 byte layer); `runtime_tests.blood` 3 (real sockets: discover, match,
 exchange and close; the index fallback; the `wait_for_match` timeout); `typed_tests.blood` 3
 (real sockets: the type's round trip, a typed exchange with `read` before `take`, a sample that
-does not decode); and 3 in `examples/types.blood`.
+does not decode); and 4 in `examples/types.blood`.
 
-What does not exist yet: fragmentation, keys and instances, conditions, multicast discovery,
-IDL, XCDR2.
+What does not exist yet: keys and instances, conditions, multicast discovery, IDL, XCDR2.
+
+## Decisions in force from M3
+
+- **Fragmentation belongs to the writer's state, re-assembly to the reader's.** A writer with
+  `set_fragmentation(fragment_size, fragments_per_submessage)` writes a sample larger than its
+  fragment size as `Action.DataFrag`s in order — as many fragments a submessage as configured,
+  one at least — and a sample that fits as a `Data`; `fragment(sn, first, n)` copies a range of
+  fragments out of the history entry alone, and `action_submessage` takes a `DataFrag` with
+  exactly its fragment. The fragment count is `(size / fragment_size) + (size % fragment_size ?
+  1 : 0)` (§ 8.3.8.3); the inline QoS travel with the first fragment only (§ 8.4.14.1).
+- **A datagram carries at most 1472 octets and one fragment of 1344.** `traffic.blood` cuts a
+  write into messages of at most `MAX_MESSAGE_SIZE` — the UDP payload every MTU-1500 path
+  carries (ENV-17) — each with the header, `INFO_DST` and one `DATA_FRAG`; the HEARTBEAT of the
+  write goes after the last fragment in the same datagram when it fits, else in the next, and
+  the whole stream to the reader's own locator (the locator it announced, else its
+  participant's default unicast locator), so that a HEARTBEAT cannot be taken before the
+  fragments it tells of. The kernel carries far more on `10.255.255.254` (ENV-27); the writer
+  keeps the smaller ceiling because what it sends must cross a real network too. A repair and
+  its HEARTBEAT_FRAG go the same way.
+- **Re-assembly is bounded and expires.** A reader holds at most `MAX_REASSEMBLY` (4) incomplete
+  samples, at most `MAX_SAMPLE_SIZE` (1 MiB) each, for `REASSEMBLY_TIMEOUT_NS` (30 s); what
+  exceeds a bound is refused and counted (`FragStats`: `refused_size`, `refused_full`,
+  `inconsistent` — a fragment whose size or sample size disagrees with the part held under the
+  same number), an incomplete sample whose time ran out is dropped by `expire` and its number
+  asked for whole by the next HEARTBEAT, and a GAP drops the half-assembled sample. Fragments
+  are taken in any order and any number a submessage: CycloneDDS packs ten, Blood one.
+- **`NACK_FRAG` only for a sample of which some fragments are held, and only in answer to a
+  HEARTBEAT or a HEARTBEAT_FRAG** (§ 8.4.14.1). The ACKNACK's bitmap neither asks for nor
+  confirms such a sample — a clear bit would confirm it, and CycloneDDS would repair nothing; a
+  sample of which every fragment is missing is a set bit in the ACKNACK like any lost sample.
+  One HEARTBEAT asks for at most `MAX_NACKFRAGS_PER_HEARTBEAT` (4) samples, the rest wait for
+  the next; one ACKNACK for a fragmented sample re-sends at most `MAX_REXMIT_FRAGMENTS` (64)
+  fragments and ends with a HEARTBEAT_FRAG. The same NACK_FRAG twice (same count) changes
+  nothing.
+- **A HEARTBEAT or a HEARTBEAT_FRAG that asks for an answer gets it after
+  `R::heartbeatResponseDelay`** (§ 8.4.12.2, Table 8.77: T2 enters `must_send_ack` when the
+  Final flag is not set, T5 answers after the delay, with what is missing then; T7 applies
+  `firstSN`). The reader records `reply_due`; the participant's `on_timer` sends every due answer
+  first, and `poll` never waits past the nearest `reply_due`. The delay exists because a small
+  HEARTBEAT overtakes the last datagrams of a large sample: answered at once, the reader asked
+  for fragments still on the way and CycloneDDS re-sent them. `HEARTBEAT_RESPONSE_DELAY_NS` is
+  the norm's default (500 ms); `Options.response_delay_ns` sets it (§ 8.4.2.1: the timing must be
+  tunable); 0 answers at once. An answer pending is not postponed by a later HEARTBEAT; a
+  HEARTBEAT with the Final flag set tells and asks for nothing. The answer covers everything up
+  to the newest number a HEARTBEAT or a HEARTBEAT_FRAG told of: the ACKNACK for what is lacking
+  and the NACK_FRAGs for the fragments still lacking.
+- **The SEDP readers answer at once.** The response delay applies to the readers of user data
+  only. A peer sends a reader it just heard of its endpoint history only after that reader's
+  ACKNACK (CycloneDDS: `ddsi_writer_add_connection` pretends nothing acked for a reliable reader,
+  ENV-25), and discovery has to be over before the first sample: with the delay on the SEDP
+  readers the match of case H came 700 ms late and the samples written in the meantime reached a
+  participant with no reader state for their writer (ENV-28).
+- **A pre-emptive ACKNACK is answered with a sample only for a reader that was sent none.** Each
+  reader proxy records the newest number it was sent; a reader that matched before a write is
+  sent that write with the others, and the answer to its greeting arrives after it — sending the
+  first sample again was a retransmission every time (G: 16 and 120 DATA_FRAGs instead of 12 and
+  90). What exists is told either way, with a HEARTBEAT.
+- **A reader that matches a VOLATILE reliable writer before any write is greeted** with an empty
+  HEARTBEAT — firstSN = lastSN + 1 — directed at it on the way its data will take
+  (`ReliableWriter.greet`). A CycloneDDS reader starts a VOLATILE writer at its first HEARTBEAT:
+  it notes a GAP up to `lastSN + 1` and takes nothing from before (ENV-24); without the greeting
+  the first samples of a write that follows the match were dropped there. A TRANSIENT_LOCAL writer
+  sends none: its reader asks for the history, and § 8.4.2.2 lets a writer with nothing available
+  send no HEARTBEAT.
+- **A TRANSIENT_LOCAL user writer serves a late reader its KEEP_LAST history** (DDS 1.4
+  §§ 2.2.3.4, 2.2.3.18; RTPS 2.5 § 8.7.2.2: volatile and transient-local durability do not affect
+  the protocol): the proxy keeps the default start and the reader's first ACKNACK gets the
+  history; a VOLATILE writer keeps `reader_starts_from(reader, last_sn + 1)`.
+- **Known inefficiency.** The ACKNACK a reader sends at once when a gap appears (`on_change`,
+  once per gap) can ask for fragments still on the way when a small sample overtakes a large
+  one; the period's HEARTBEAT asks again after the delay. Not exercised at the 200 ms pacing of
+  the laboratory; to be revisited with flow control.
 
 ## Decisions in force from M2
 
@@ -239,7 +314,10 @@ IDL, XCDR2.
   expecting a datagram it just sent — it waits for readiness and maps `WouldBlock` to "nothing".
 - Every queue is bounded and its behaviour at saturation is tested: the reader history keeps the
   newest `depth` samples (KEEP_LAST), the writer history announces with a `GAP` what it no
-  longer holds, a reader keeps at most 256 samples above a gap.
+  longer holds, a reader keeps at most 256 samples above a gap, a reader re-assembles at most 4
+  samples at once and holds an incomplete one for 30 s.
+- A sample is at most 1 MiB (`MAX_SAMPLE_SIZE` on the reader, `LARGE_MAX_BYTES` in the examples);
+  a larger one is refused before anything is written, and a reader counts it as `refused_size`.
 - Port sharing is unavailable (`bind_udp` has no `SO_REUSEADDR`): each participant on a host
   binds its own two unicast ports from its participant index. Multicast discovery — one socket
   per process on the shared SPDP port — is not implemented in this release; a peer is a
@@ -252,8 +330,8 @@ Only official `std` services are used: `std.bytes`, `std.text`, `std.num`, `std.
 `std.sys.Clock`, `std.sys.Stdio`, `std.sys.Env`. Not used anywhere: `std.sys.Process` (no
 subprocess, no `exit`), `std.os.Libc`, `extern service`, `ffi`, `std.sim`. The compiler, linker
 and runtime are the official Blood 0.0.26 release. The audit procedure is described in
-`docs/conformance.md` (AUDIT rows) and reproduced by `docs/evidence/run-m1.sh audit` and
-`docs/evidence/run-m2.sh audit`.
+`docs/conformance.md` (AUDIT rows) and reproduced by `docs/evidence/run-m1.sh audit`,
+`run-m2.sh audit` and `run-m3.sh audit`.
 
 ## Conventions in force
 
@@ -262,8 +340,8 @@ and runtime are the official Blood 0.0.26 release. The audit procedure is descri
   Table 9.1).
 - Payload endianness is independent from submessage endianness; the encapsulation identifier
   selects the payload decoder.
-- A datagram larger than the MTU-1500 path (1472 octets of UDP payload) does not cross the
-  loopback and would not cross a real network either; until fragmentation exists (M3) every
-  datagram the examples send stays far below it.
+- No datagram a participant sends exceeds 1472 octets of UDP payload, the most an MTU-1500 path
+  carries (ENV-17): a sample that does not fit is fragmented at 1344 octets, one fragment a
+  datagram. The laboratory's own address carries more (ENV-27); nothing depends on it.
 - Public names, code, examples and this documentation are English; status reports to the
   owner are in Brazilian Portuguese.
