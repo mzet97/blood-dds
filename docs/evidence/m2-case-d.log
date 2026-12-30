@@ -1,0 +1,167 @@
+# Case D — Blood publisher -> Rust subscriber — generated 2026-12-30T08:17:27Z
+Two kinds of evidence: the Rust subscriber's own validation (exit 0 and its line), and an independent capture on lo decoded by the RTPS dissector.
+
+## D1: Rust subscriber, Blood publisher — 2026-12-30T08:17:27Z
+capture pid=3003 (/home/zet/blooddds-lab/trace/m2-case-d-1.pcapng)
+
+## D1: Rust subscriber, Blood publisher (expected PASS) — 2026-12-30T08:17:27Z
+topic=lab-1798618647-26075 DDS_DOMAIN_ID=37 DDS_PUB_COUNT=10 (unless a side's env says otherwise)
+subscriber: /home/zet/blooddds-lab/cyclonedds-rust/target/debug/examples/interop_sub
+  env: CYCLONEDDS_URI=file:///home/zet/blooddds-lab/cyclonedds-lab-fixed.xml
+publisher:  /home/zet/blooddds-lab/bin/blood_interop_pub
+  env: DDS_ADDRESS=10.255.255.254 DDS_PARTICIPANT_INDEX=8
+publisher exit=0 subscriber exit=0
+--- publisher stdout/stderr
+interop_pub: domain 37 topic "lab-1798618647-26075" type InteropTestMessage participant 51df31ffd01875c1c52255ba00000103 index 8
+interop_pub: matched a reader
+#1 id=0 value=0 text=hello
+#2 id=1 value=10 text=hello
+#3 id=2 value=20 text=hello
+#4 id=3 value=30 text=hello
+#5 id=4 value=40 text=hello
+#6 id=5 value=50 text=hello
+#7 id=6 value=60 text=hello
+#8 id=7 value=70 text=hello
+#9 id=8 value=80 text=hello
+#10 id=9 value=90 text=hello
+OK: wrote 10 samples and the marker
+--- subscriber stdout/stderr
+OK: received all 10 samples
+tshark exit=1
+--- tshark stderr
+Capturing on 'Loopback: lo'
+tshark: You do not have permission to capture on device "lo".
+(socket: Operation not permitted)
+Please check to make sure you have sufficient permissions.
+
+On Debian and Debian derivatives such as Ubuntu, if you have installed Wireshark from a package, try running
+
+    sudo dpkg-reconfigure wireshark-common
+
+selecting "<Yes>" in response to the question
+
+    Should non-superusers be able to capture packets?
+
+adding yourself to the "wireshark" group by running
+
+    sudo usermod -a -G wireshark {your username}
+
+and then logging out and logging back in again.
+
+If you did not install Wireshark from a package, ensure that Dumpcap has the needed CAP_NET_RAW and CAP_NET_ADMIN capabilities by running 
+
+    sudo setcap cap_net_raw,cap_net_admin=ep {path/to/}dumpcap
+
+and then restarting Wireshark.
+0 packets captured
+no capture file: the capture never ran (see tshark stderr)
+
+## D2: Rust subscriber, Blood publisher — 2026-12-30T08:17:47Z
+capture pid=3934 (/home/zet/blooddds-lab/trace/m2-case-d-2.pcapng)
+
+## D2: Rust subscriber, Blood publisher (expected PASS) — 2026-12-30T08:17:47Z
+topic=lab-1798618667-14920 DDS_DOMAIN_ID=37 DDS_PUB_COUNT=10 (unless a side's env says otherwise)
+subscriber: /home/zet/blooddds-lab/cyclonedds-rust/target/debug/examples/interop_sub
+  env: CYCLONEDDS_URI=file:///home/zet/blooddds-lab/cyclonedds-lab-fixed.xml
+publisher:  /home/zet/blooddds-lab/bin/blood_interop_pub
+  env: DDS_ADDRESS=10.255.255.254 DDS_PARTICIPANT_INDEX=8
+publisher exit=0 subscriber exit=0
+--- publisher stdout/stderr
+interop_pub: domain 37 topic "lab-1798618667-14920" type InteropTestMessage participant a4de4bcdaa05aa70f04019c400000103 index 8
+interop_pub: matched a reader
+#1 id=0 value=0 text=hello
+#2 id=1 value=10 text=hello
+#3 id=2 value=20 text=hello
+#4 id=3 value=30 text=hello
+#5 id=4 value=40 text=hello
+#6 id=5 value=50 text=hello
+#7 id=6 value=60 text=hello
+#8 id=7 value=70 text=hello
+#9 id=8 value=80 text=hello
+#10 id=9 value=90 text=hello
+OK: wrote 10 samples and the marker
+--- subscriber stdout/stderr
+OK: received all 10 samples
+tshark exit=1
+--- tshark stderr
+Capturing on 'Loopback: lo'
+tshark: You do not have permission to capture on device "lo".
+(socket: Operation not permitted)
+Please check to make sure you have sufficient permissions.
+
+On Debian and Debian derivatives such as Ubuntu, if you have installed Wireshark from a package, try running
+
+    sudo dpkg-reconfigure wireshark-common
+
+selecting "<Yes>" in response to the question
+
+    Should non-superusers be able to capture packets?
+
+adding yourself to the "wireshark" group by running
+
+    sudo usermod -a -G wireshark {your username}
+
+and then logging out and logging back in again.
+
+If you did not install Wireshark from a package, ensure that Dumpcap has the needed CAP_NET_RAW and CAP_NET_ADMIN capabilities by running 
+
+    sudo setcap cap_net_raw,cap_net_admin=ep {path/to/}dumpcap
+
+and then restarting Wireshark.
+0 packets captured
+no capture file: the capture never ran (see tshark stderr)
+
+## D3: Rust subscriber, Blood publisher — 2026-12-30T08:18:08Z
+capture pid=4368 (/home/zet/blooddds-lab/trace/m2-case-d-3.pcapng)
+
+## D3: Rust subscriber, Blood publisher (expected PASS) — 2026-12-30T08:18:08Z
+topic=lab-1798618688-31483 DDS_DOMAIN_ID=37 DDS_PUB_COUNT=10 (unless a side's env says otherwise)
+subscriber: /home/zet/blooddds-lab/cyclonedds-rust/target/debug/examples/interop_sub
+  env: CYCLONEDDS_URI=file:///home/zet/blooddds-lab/cyclonedds-lab-fixed.xml
+publisher:  /home/zet/blooddds-lab/bin/blood_interop_pub
+  env: DDS_ADDRESS=10.255.255.254 DDS_PARTICIPANT_INDEX=8
+publisher exit=0 subscriber exit=0
+--- publisher stdout/stderr
+interop_pub: domain 37 topic "lab-1798618688-31483" type InteropTestMessage participant 14ce4b380943314cb0727a3f00000103 index 8
+interop_pub: matched a reader
+#1 id=0 value=0 text=hello
+#2 id=1 value=10 text=hello
+#3 id=2 value=20 text=hello
+#4 id=3 value=30 text=hello
+#5 id=4 value=40 text=hello
+#6 id=5 value=50 text=hello
+#7 id=6 value=60 text=hello
+#8 id=7 value=70 text=hello
+#9 id=8 value=80 text=hello
+#10 id=9 value=90 text=hello
+OK: wrote 10 samples and the marker
+--- subscriber stdout/stderr
+OK: received all 10 samples
+tshark exit=1
+--- tshark stderr
+Capturing on 'Loopback: lo'
+tshark: You do not have permission to capture on device "lo".
+(socket: Operation not permitted)
+Please check to make sure you have sufficient permissions.
+
+On Debian and Debian derivatives such as Ubuntu, if you have installed Wireshark from a package, try running
+
+    sudo dpkg-reconfigure wireshark-common
+
+selecting "<Yes>" in response to the question
+
+    Should non-superusers be able to capture packets?
+
+adding yourself to the "wireshark" group by running
+
+    sudo usermod -a -G wireshark {your username}
+
+and then logging out and logging back in again.
+
+If you did not install Wireshark from a package, ensure that Dumpcap has the needed CAP_NET_RAW and CAP_NET_ADMIN capabilities by running 
+
+    sudo setcap cap_net_raw,cap_net_admin=ep {path/to/}dumpcap
+
+and then restarting Wireshark.
+0 packets captured
+no capture file: the capture never ran (see tshark stderr)

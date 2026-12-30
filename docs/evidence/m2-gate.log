@@ -1,4 +1,4 @@
-# M2 gate — generated 2026-12-30T02:18:22Z
+# M2 gate — generated 2026-12-30T08:15:13Z
 $ blood --version
 blood 0.0.26 (#9278c48e, store vintage #33f2e756)
 [exit 0]
@@ -7,7 +7,7 @@ x86_64
 [exit 0]
 
 ## blood-cdr
-commit cfa1057  dirty_files=0
+commit f8ea2f4  dirty_files=0
 $ blood check
 ok: check
 [exit 0]
@@ -15,16 +15,16 @@ $ blood lint
 ok: 0 lint findings
 [exit 0]
 $ blood test 
-ok listed=0 picked=17 executed=0 passed=17 failed=0 skipped=0 refused=0 cached=17
+ok listed=0 picked=18 executed=18 passed=18 failed=0 skipped=0 refused=0
 [exit 0]
 $ blood test --seeds 0:64
-ok listed=0 picked=1 executed=1 passed=1 failed=0 skipped=16 refused=0
+ok listed=0 picked=1 executed=1 passed=1 failed=0 skipped=17 refused=0
 [exit 0]
 $ blood test --engine native
-ok listed=0 picked=17 executed=17 passed=17 failed=0 skipped=0 refused=0
+ok listed=0 picked=18 executed=18 passed=18 failed=0 skipped=0 refused=0
 [exit 0]
 $ blood test --release
-ok listed=0 picked=17 executed=17 passed=17 failed=0 skipped=0 refused=0
+ok listed=0 picked=18 executed=18 passed=18 failed=0 skipped=0 refused=0
 [exit 0]
 $ blood check
 ok: check
@@ -34,7 +34,7 @@ ok: 0 lint findings
 [exit 0]
 
 ## blood-udp
-commit f2a3fb2  dirty_files=0
+commit bebf8b2  dirty_files=0
 $ blood check
 ok: check
 [exit 0]
@@ -42,16 +42,16 @@ $ blood lint
 ok: 0 lint findings
 [exit 0]
 $ blood test 
-ok listed=0 picked=6 executed=5 passed=6 failed=0 skipped=0 refused=0 cached=1
+ok listed=0 picked=14 executed=14 passed=14 failed=0 skipped=0 refused=0
 [exit 0]
 $ blood test --seeds 0:64
-ok listed=0 picked=1 executed=1 passed=1 failed=0 skipped=5 refused=0
+ok listed=0 picked=2 executed=2 passed=2 failed=0 skipped=12 refused=0
 [exit 0]
 $ blood test --engine native
-ok listed=0 picked=6 executed=6 passed=6 failed=0 skipped=0 refused=0
+ok listed=0 picked=14 executed=14 passed=14 failed=0 skipped=0 refused=0
 [exit 0]
 $ blood test --release
-ok listed=0 picked=6 executed=6 passed=6 failed=0 skipped=0 refused=0
+ok listed=0 picked=14 executed=14 passed=14 failed=0 skipped=0 refused=0
 [exit 0]
 $ blood check
 ok: check
@@ -61,7 +61,7 @@ ok: 0 lint findings
 [exit 0]
 
 ## blood-rtps
-commit a7b4ecd  dirty_files=0
+commit 6a8a6c7  dirty_files=0
 $ blood check
 ok: check
 [exit 0]
@@ -69,16 +69,16 @@ $ blood lint
 ok: 0 lint findings
 [exit 0]
 $ blood test 
-ok listed=0 picked=36 executed=5 passed=36 failed=0 skipped=0 refused=0 cached=31
+ok listed=0 picked=41 executed=41 passed=41 failed=0 skipped=0 refused=0
 [exit 0]
 $ blood test --seeds 0:64
-ok listed=0 picked=3 executed=3 passed=3 failed=0 skipped=33 refused=0
+ok listed=0 picked=3 executed=3 passed=3 failed=0 skipped=38 refused=0
 [exit 0]
 $ blood test --engine native
-ok listed=0 picked=36 executed=36 passed=36 failed=0 skipped=0 refused=0
+ok listed=0 picked=41 executed=41 passed=41 failed=0 skipped=0 refused=0
 [exit 0]
 $ blood test --release
-ok listed=0 picked=36 executed=36 passed=36 failed=0 skipped=0 refused=0
+ok listed=0 picked=41 executed=41 passed=41 failed=0 skipped=0 refused=0
 [exit 0]
 $ blood check
 ok: check
@@ -88,7 +88,16 @@ ok: 0 lint findings
 [exit 0]
 
 ## BloodDDS
-commit 938c9bb  dirty_files=10
+commit 7214964  dirty_files=9
+     M docs/evidence/m2-gate.log
+     M docs/evidence/m2-lab.log
+    ?? docs/evidence/m2-audit.log
+    ?? docs/evidence/m2-build.log
+    ?? docs/evidence/m2-case-b.log
+    ?? docs/evidence/m2-case-c.log
+    ?? docs/evidence/m2-case-d.log
+    ?? docs/evidence/m2-case-e.log
+    ?? docs/evidence/m2-case-f.log
 $ blood check
 ok: check
 [exit 0]
@@ -96,16 +105,16 @@ $ blood lint
 ok: 0 lint findings
 [exit 0]
 $ blood test 
-ok listed=0 picked=8 executed=3 passed=8 failed=0 skipped=0 refused=0 cached=5
+ok listed=0 picked=35 executed=35 passed=35 failed=0 skipped=0 refused=0
 [exit 0]
 $ blood test --seeds 0:64
-ok listed=0 picked=1 executed=1 passed=1 failed=0 skipped=7 refused=0
+ok listed=0 picked=1 executed=1 passed=1 failed=0 skipped=34 refused=0
 [exit 0]
 $ blood test --engine native
-ok listed=0 picked=8 executed=8 passed=8 failed=0 skipped=0 refused=0
+ok listed=0 picked=35 executed=35 passed=35 failed=0 skipped=0 refused=0
 [exit 0]
 $ blood test --release
-ok listed=0 picked=8 executed=8 passed=8 failed=0 skipped=0 refused=0
+ok listed=0 picked=35 executed=35 passed=35 failed=0 skipped=0 refused=0
 [exit 0]
 $ blood check
 ok: check

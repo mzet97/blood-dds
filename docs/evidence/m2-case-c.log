@@ -1,0 +1,71 @@
+# Case C — Rust publisher -> Blood subscriber — generated 2026-12-30T08:17:20Z
+The Blood side validates id, value, text, the set, duplicates and the marker (§ 7.1).
+
+## C1: Blood subscriber, Rust publisher (expected PASS) — 2026-12-30T08:17:20Z
+topic=lab-1798618640-29832 DDS_DOMAIN_ID=37 DDS_PUB_COUNT=10 (unless a side's env says otherwise)
+subscriber: /home/zet/blooddds-lab/bin/blood_interop_sub
+  env: DDS_ADDRESS=10.255.255.254 DDS_PARTICIPANT_INDEX=7
+publisher:  /home/zet/blooddds-lab/cyclonedds-rust/target/debug/examples/interop_pub
+  env: CYCLONEDDS_URI=file:///home/zet/blooddds-lab/cyclonedds-lab-fixed.xml
+publisher exit=0 subscriber exit=0
+--- publisher stdout/stderr
+--- subscriber stdout/stderr
+interop_sub: domain 37 topic "lab-1798618640-29832" type InteropTestMessage waiting for 10 samples and the marker
+interop_sub: writer 01106c2fff9a180618fe3a2c00000103 participant 01106c2fff9a180618fe3a2c000001c1
+#1 id=0 value=0 text=hello
+#2 id=1 value=10 text=hello
+#3 id=2 value=20 text=hello
+#4 id=3 value=30 text=hello
+#5 id=4 value=40 text=hello
+#6 id=5 value=50 text=hello
+#7 id=6 value=60 text=hello
+#8 id=7 value=70 text=hello
+#9 id=8 value=80 text=hello
+#10 id=9 value=90 text=hello
+OK: received all 10 samples (0 restart(s))
+
+## C2: Blood subscriber, Rust publisher (expected PASS) — 2026-12-30T08:17:22Z
+topic=lab-1798618642-15479 DDS_DOMAIN_ID=37 DDS_PUB_COUNT=10 (unless a side's env says otherwise)
+subscriber: /home/zet/blooddds-lab/bin/blood_interop_sub
+  env: DDS_ADDRESS=10.255.255.254 DDS_PARTICIPANT_INDEX=7
+publisher:  /home/zet/blooddds-lab/cyclonedds-rust/target/debug/examples/interop_pub
+  env: CYCLONEDDS_URI=file:///home/zet/blooddds-lab/cyclonedds-lab-fixed.xml
+publisher exit=0 subscriber exit=0
+--- publisher stdout/stderr
+--- subscriber stdout/stderr
+interop_sub: domain 37 topic "lab-1798618642-15479" type InteropTestMessage waiting for 10 samples and the marker
+interop_sub: writer 0110bee83b4ddd0c7c01da6900000103 participant 0110bee83b4ddd0c7c01da69000001c1
+#1 id=0 value=0 text=hello
+#2 id=1 value=10 text=hello
+#3 id=2 value=20 text=hello
+#4 id=3 value=30 text=hello
+#5 id=4 value=40 text=hello
+#6 id=5 value=50 text=hello
+#7 id=6 value=60 text=hello
+#8 id=7 value=70 text=hello
+#9 id=8 value=80 text=hello
+#10 id=9 value=90 text=hello
+OK: received all 10 samples (0 restart(s))
+
+## C3: Blood subscriber, Rust publisher (expected PASS) — 2026-12-30T08:17:24Z
+topic=lab-1798618644-4397 DDS_DOMAIN_ID=37 DDS_PUB_COUNT=10 (unless a side's env says otherwise)
+subscriber: /home/zet/blooddds-lab/bin/blood_interop_sub
+  env: DDS_ADDRESS=10.255.255.254 DDS_PARTICIPANT_INDEX=7
+publisher:  /home/zet/blooddds-lab/cyclonedds-rust/target/debug/examples/interop_pub
+  env: CYCLONEDDS_URI=file:///home/zet/blooddds-lab/cyclonedds-lab-fixed.xml
+publisher exit=0 subscriber exit=0
+--- publisher stdout/stderr
+--- subscriber stdout/stderr
+interop_sub: domain 37 topic "lab-1798618644-4397" type InteropTestMessage waiting for 10 samples and the marker
+interop_sub: writer 0110827643aa06bfd572031a00000103 participant 0110827643aa06bfd572031a000001c1
+#1 id=0 value=0 text=hello
+#2 id=1 value=10 text=hello
+#3 id=2 value=20 text=hello
+#4 id=3 value=30 text=hello
+#5 id=4 value=40 text=hello
+#6 id=5 value=50 text=hello
+#7 id=6 value=60 text=hello
+#8 id=7 value=70 text=hello
+#9 id=8 value=80 text=hello
+#10 id=9 value=90 text=hello
+OK: received all 10 samples (0 restart(s))

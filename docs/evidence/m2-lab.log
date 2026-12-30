@@ -1,4 +1,4 @@
-# M2 laboratory — CycloneDDS through cyclonedds-rust — generated 2026-12-30T01:37:45Z
+# M2 laboratory — CycloneDDS through cyclonedds-rust — generated 2026-12-30T08:15:43Z
 ## configuration files written by this script
 --- $LAB/cyclonedds-lab.xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -24,6 +24,42 @@
     <Tracing><Verbosity>finest</Verbosity><OutputFile>/home/zet/blooddds-lab/trace/m2.log</OutputFile></Tracing>
   </Domain>
 </CycloneDDS>
+--- $LAB/cyclonedds-lab-fixed.xml
+<?xml version="1.0" encoding="UTF-8"?>
+<CycloneDDS xmlns="https://cdds.io/config">
+  <Domain id="any">
+    <General>
+      <Interfaces>
+        <NetworkInterface address="10.255.255.254"/>
+      </Interfaces>
+    </General>
+    <Discovery>
+      <ParticipantIndex>0</ParticipantIndex>
+      <Peers>
+        <Peer address="udp/10.255.255.254:16674"/>
+      </Peers>
+    </Discovery>
+    
+  </Domain>
+</CycloneDDS>
+--- $LAB/cyclonedds-trace-fixed.xml
+<?xml version="1.0" encoding="UTF-8"?>
+<CycloneDDS xmlns="https://cdds.io/config">
+  <Domain id="any">
+    <General>
+      <Interfaces>
+        <NetworkInterface address="10.255.255.254"/>
+      </Interfaces>
+    </General>
+    <Discovery>
+      <ParticipantIndex>0</ParticipantIndex>
+      <Peers>
+        <Peer address="udp/10.255.255.254:16674"/>
+      </Peers>
+    </Discovery>
+    <Tracing><Verbosity>finest</Verbosity><OutputFile>/home/zet/blooddds-lab/trace/m2-fixed.log</OutputFile></Tracing>
+  </Domain>
+</CycloneDDS>
 --- $LAB/env.sh
 export BLOODDDS_LAB_LIB=/home/zet/blooddds-lab/cyclonedds-rust/target/debug/build/cyclonedds-rust-sys/6fe74d110dd648ea/out/cyclonedds-build/cyclonedds/lib
 export BLOODDDS_LAB_EXAMPLES=/home/zet/blooddds-lab/cyclonedds-rust/target/debug/examples
@@ -36,7 +72,7 @@ vendor/cyclonedds submodule:  5131ff35269f66829d641973b9b2592de5ce4c04 vendor/cy
 name = "cyclonedds-src"
 version = "1.0.3"
 --- ldd interop_pub | grep ddsc
-	libddsc.so.11 => /home/zet/blooddds-lab/cyclonedds-rust/target/debug/build/cyclonedds-rust-sys/6fe74d110dd648ea/out/cyclonedds-build/cyclonedds/lib/libddsc.so.11 (0x00007dee4aaf3000)
+	libddsc.so.11 => /home/zet/blooddds-lab/cyclonedds-rust/target/debug/build/cyclonedds-rust-sys/6fe74d110dd648ea/out/cyclonedds-build/cyclonedds/lib/libddsc.so.11 (0x00007436d27f0000)
 LD_LIBRARY_PATH=/home/zet/blooddds-lab/cyclonedds-rust/target/debug/build/cyclonedds-rust-sys/6fe74d110dd648ea/out/cyclonedds-build/cyclonedds/lib
 
 ## network facts of this WSL2 (mirrored mode)

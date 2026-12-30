@@ -1,7 +1,7 @@
-# Case A — Rust -> Rust control — generated 2026-12-30T01:38:06Z
+# Case A — Rust -> Rust control — generated 2026-12-30T08:16:11Z
 
-## A0: interface 127.0.0.1 (expected TIMEOUT: unicast loopback arrives on loopback0) — 2026-12-30T01:38:06Z
-topic=lab-1798594686-28871 DDS_DOMAIN_ID=37 DDS_PUB_COUNT=10
+## A0: interface 127.0.0.1 (expected TIMEOUT: unicast loopback arrives on loopback0) — 2026-12-30T08:16:11Z
+topic=lab-1798618571-11905 DDS_DOMAIN_ID=37 DDS_PUB_COUNT=10
 subscriber: /home/zet/blooddds-lab/cyclonedds-rust/target/debug/examples/interop_sub
 publisher:  /home/zet/blooddds-lab/cyclonedds-rust/target/debug/examples/interop_pub
 env CYCLONEDDS_URI=file:///home/zet/blooddds-lab/cyclonedds-trace-127.xml (both processes)
@@ -10,21 +10,21 @@ publisher exit=0 subscriber exit=1
 --- subscriber stdout/stderr
 TIMEOUT
 --- CycloneDDS finest trace (both processes), the lines that show the discard
-1798594687.450464 [37] interop_pu: selected interfaces: lo (index 1 priority 2 mc {spdp,asm,ssm})
-1798594687.450474 [37] interop_pu: all interfaces allow spdp multicast, no peers defined: defaulting participant index to "none"
-1798594687.507738 [37] dq.builtin: data(builtin, vendor 1.16): 0:0:0:0 #1: ST0 /ParticipantBuiltinTopicData:{liveliness=0:10000000000,property_list={1
-1798594687.507745 [37] dq.builtin: SPDP ST0 11067da:fd65d805:1e0cad7:1c1 (loopback)
-1798594687.508543 [37] dq.builtin: data(builtin, vendor 1.16): 0:0:0:0 #1: ST0 /ParticipantBuiltinTopicData:{liveliness=0:10000000000,property_list={1
-1798594687.607769 [37] dq.builtin: data(builtin, vendor 1.16): 0:0:0:0 #1: ST0 /ParticipantBuiltinTopicData:{liveliness=0:10000000000,property_list={1
-1798594687.607779 [37] dq.builtin: SPDP ST0 11067da:fd65d805:1e0cad7:1c1 (loopback)
-1798594688.508711 [37] dq.builtin: data(builtin, vendor 1.16): 0:0:0:0 #1: ST0 /ParticipantBuiltinTopicData:{liveliness=0:10000000000,property_list={1
-1798594688.716840 [37] dq.builtin: data(builtin, vendor 1.16): 0:0:0:0 #2: ST3 /ParticipantBuiltinTopicData:{participant_guid={11067da:fd65d805:1e0cad
-1798594694.615167 [37] dq.builtin: data(builtin, vendor 1.16): 0:0:0:0 #1: ST0 /ParticipantBuiltinTopicData:{liveliness=0:10000000000,property_list={1
-1798594694.615179 [37] dq.builtin: SPDP ST0 110f9d4:ce3eb13d:1b140783:1c1 (loopback)
-1798594702.615400 [37] dq.builtin: data(builtin, vendor 1.16): 0:0:0:0 #1: ST0 /ParticipantBuiltinTopicData:{liveliness=0:10000000000,property_list={1
+1798618572.719222 [37] interop_pu: selected interfaces: lo (index 1 priority 2 mc {spdp,asm,ssm})
+1798618572.719230 [37] interop_pu: all interfaces allow spdp multicast, no peers defined: defaulting participant index to "none"
+1798618572.783919 [37] dq.builtin: data(builtin, vendor 1.16): 0:0:0:0 #1: ST0 /ParticipantBuiltinTopicData:{liveliness=0:10000000000,property_list={1
+1798618572.783925 [37] dq.builtin: SPDP ST0 110903e:e6bc9bf:caa1ac4c:1c1 (loopback)
+1798618572.784839 [37] dq.builtin: data(builtin, vendor 1.16): 0:0:0:0 #1: ST0 /ParticipantBuiltinTopicData:{liveliness=0:10000000000,property_list={1
+1798618572.884154 [37] dq.builtin: data(builtin, vendor 1.16): 0:0:0:0 #1: ST0 /ParticipantBuiltinTopicData:{liveliness=0:10000000000,property_list={1
+1798618572.884170 [37] dq.builtin: SPDP ST0 110903e:e6bc9bf:caa1ac4c:1c1 (loopback)
+1798618573.785012 [37] dq.builtin: data(builtin, vendor 1.16): 0:0:0:0 #1: ST0 /ParticipantBuiltinTopicData:{liveliness=0:10000000000,property_list={1
+1798618573.990808 [37] dq.builtin: data(builtin, vendor 1.16): 0:0:0:0 #2: ST3 /ParticipantBuiltinTopicData:{participant_guid={110903e:e6bc9bf:caa1ac4
+1798618579.889200 [37] dq.builtin: data(builtin, vendor 1.16): 0:0:0:0 #1: ST0 /ParticipantBuiltinTopicData:{liveliness=0:10000000000,property_list={1
+1798618579.889214 [37] dq.builtin: SPDP ST0 110752b:7fa10237:98dde839:1c1 (loopback)
+1798618587.889461 [37] dq.builtin: data(builtin, vendor 1.16): 0:0:0:0 #1: ST0 /ParticipantBuiltinTopicData:{liveliness=0:10000000000,property_list={1
 
-## A1: interface 10.255.255.254 (address of lo; expected PASS) — 2026-12-30T01:38:36Z
-topic=lab-1798594716-2940 DDS_DOMAIN_ID=37 DDS_PUB_COUNT=10
+## A1: interface 10.255.255.254 (address of lo; expected PASS) — 2026-12-30T08:16:41Z
+topic=lab-1798618601-18693 DDS_DOMAIN_ID=37 DDS_PUB_COUNT=10
 subscriber: /home/zet/blooddds-lab/cyclonedds-rust/target/debug/examples/interop_sub
 publisher:  /home/zet/blooddds-lab/cyclonedds-rust/target/debug/examples/interop_pub
 env CYCLONEDDS_URI=file:///home/zet/blooddds-lab/cyclonedds-lab.xml (both processes)

@@ -1,0 +1,92 @@
+# Case E — what must not match, and a control — generated 2026-12-30T08:18:58Z
+A pair that must not match is proven so by the subscriber receiving nothing: 'TIMEOUT: received 0 of 10' from the Blood subscriber (exit 1), 'TIMEOUT' from the Rust one (exit 1), and the publisher waiting for a reader in vain (exit 1) or writing into the void (exit 0). The control proves the variable itself is not what blocks the match.
+
+## E1: another domain — Blood subscriber in 37, Rust publisher in 38 (expected: no sample) — 2026-12-30T08:18:58Z
+topic=lab-1798618738-17566 DDS_DOMAIN_ID=37 DDS_PUB_COUNT=10 (unless a side's env says otherwise)
+subscriber: /home/zet/blooddds-lab/bin/blood_interop_sub
+  env: DDS_ADDRESS=10.255.255.254 DDS_PARTICIPANT_INDEX=7 DDS_TIMEOUT_MS=6000
+publisher:  /home/zet/blooddds-lab/cyclonedds-rust/target/debug/examples/interop_pub
+  env: CYCLONEDDS_URI=file:///home/zet/blooddds-lab/cyclonedds-lab-fixed.xml DDS_DOMAIN_ID=38 DDS_MATCH_MS=3000
+publisher exit=0 subscriber exit=1
+--- publisher stdout/stderr
+--- subscriber stdout/stderr
+interop_sub: domain 37 topic "lab-1798618738-17566" type InteropTestMessage waiting for 10 samples and the marker
+interop_sub: TIMEOUT: received 0 of 10 without the marker
+
+## E2: another topic — Rust publisher on <topic>-other (expected: no sample) — 2026-12-30T08:19:04Z
+topic=lab-1798618744-18356 DDS_DOMAIN_ID=37 DDS_PUB_COUNT=10 (unless a side's env says otherwise)
+subscriber: /home/zet/blooddds-lab/bin/blood_interop_sub
+  env: DDS_ADDRESS=10.255.255.254 DDS_PARTICIPANT_INDEX=7 DDS_TIMEOUT_MS=6000
+publisher:  /home/zet/blooddds-lab/cyclonedds-rust/target/debug/examples/interop_pub
+  env: CYCLONEDDS_URI=file:///home/zet/blooddds-lab/cyclonedds-lab-fixed.xml DDS_TOPIC_NAME=lab-other-topic DDS_MATCH_MS=3000
+publisher exit=0 subscriber exit=1
+--- publisher stdout/stderr
+--- subscriber stdout/stderr
+interop_sub: domain 37 topic "lab-1798618744-18356" type InteropTestMessage waiting for 10 samples and the marker
+interop_sub: TIMEOUT: received 0 of 10 without the marker
+
+## E3: another type — Blood publisher announces OtherTestMessage, the same octets (expected: no sample) — 2026-12-30T08:19:10Z
+topic=lab-1798618750-3845 DDS_DOMAIN_ID=37 DDS_PUB_COUNT=10 (unless a side's env says otherwise)
+subscriber: /home/zet/blooddds-lab/cyclonedds-rust/target/debug/examples/interop_sub
+  env: CYCLONEDDS_URI=file:///home/zet/blooddds-lab/cyclonedds-trace-fixed.xml DDS_TIMEOUT_MS=6000
+publisher:  /home/zet/blooddds-lab/bin/blood_interop_pub
+  env: DDS_ADDRESS=10.255.255.254 DDS_PARTICIPANT_INDEX=8 DDS_TYPE=other DDS_MATCH_MS=3000
+publisher exit=1 subscriber exit=1
+--- publisher stdout/stderr
+interop_pub: domain 37 topic "lab-1798618750-3845" type OtherTestMessage participant 06539d3b247794c239d0f7dd00000103 index 8
+interop_pub: TIMEOUT: no reader matched within 3000 ms
+--- subscriber stdout/stderr
+TIMEOUT
+
+## E4: incompatible QoS — Blood publisher BEST_EFFORT, Blood subscriber RELIABLE (expected: no sample) — 2026-12-30T08:19:40Z
+topic=lab-1798618780-12865 DDS_DOMAIN_ID=37 DDS_PUB_COUNT=10 (unless a side's env says otherwise)
+subscriber: /home/zet/blooddds-lab/bin/blood_interop_sub
+  env: DDS_ADDRESS=10.255.255.254 DDS_PARTICIPANT_INDEX=7 DDS_TIMEOUT_MS=6000
+publisher:  /home/zet/blooddds-lab/bin/blood_interop_pub
+  env: DDS_ADDRESS=10.255.255.254 DDS_PARTICIPANT_INDEX=8 DDS_RELIABILITY=best-effort DDS_MATCH_MS=3000
+publisher exit=1 subscriber exit=1
+--- publisher stdout/stderr
+interop_pub: domain 37 topic "lab-1798618780-12865" type InteropTestMessage participant b74a526990ba1d720d6b3f7a00000103 index 8
+interop_pub: TIMEOUT: no reader matched within 3000 ms
+--- subscriber stdout/stderr
+interop_sub: domain 37 topic "lab-1798618780-12865" type InteropTestMessage waiting for 10 samples and the marker
+interop_sub: TIMEOUT: received 0 of 10 without the marker
+
+## E5: control — the same pair, both BEST_EFFORT (expected PASS) — 2026-12-30T08:19:46Z
+topic=lab-1798618786-13607 DDS_DOMAIN_ID=37 DDS_PUB_COUNT=10 (unless a side's env says otherwise)
+subscriber: /home/zet/blooddds-lab/bin/blood_interop_sub
+  env: DDS_ADDRESS=10.255.255.254 DDS_PARTICIPANT_INDEX=7 DDS_RELIABILITY=best-effort
+publisher:  /home/zet/blooddds-lab/bin/blood_interop_pub
+  env: DDS_ADDRESS=10.255.255.254 DDS_PARTICIPANT_INDEX=8 DDS_RELIABILITY=best-effort
+publisher exit=0 subscriber exit=0
+--- publisher stdout/stderr
+interop_pub: domain 37 topic "lab-1798618786-13607" type InteropTestMessage participant aecc5d59590321d70812e0cd00000103 index 8
+interop_pub: matched a reader
+#1 id=0 value=0 text=hello
+#2 id=1 value=10 text=hello
+#3 id=2 value=20 text=hello
+#4 id=3 value=30 text=hello
+#5 id=4 value=40 text=hello
+#6 id=5 value=50 text=hello
+#7 id=6 value=60 text=hello
+#8 id=7 value=70 text=hello
+#9 id=8 value=80 text=hello
+#10 id=9 value=90 text=hello
+OK: wrote 10 samples and the marker
+--- subscriber stdout/stderr
+interop_sub: domain 37 topic "lab-1798618786-13607" type InteropTestMessage waiting for 10 samples and the marker
+interop_sub: writer aecc5d59590321d70812e0cd00000103 participant aecc5d59590321d70812e0cd000001c1
+#1 id=0 value=0 text=hello
+#2 id=1 value=10 text=hello
+#3 id=2 value=20 text=hello
+#4 id=3 value=30 text=hello
+#5 id=4 value=40 text=hello
+#6 id=5 value=50 text=hello
+#7 id=6 value=60 text=hello
+#8 id=7 value=70 text=hello
+#9 id=8 value=80 text=hello
+#10 id=9 value=90 text=hello
+OK: received all 10 samples (0 restart(s))
+--- CycloneDDS trace of E3: the announcement it read, and the reader it did not pair with
+1798618751.309126 [37] dq.builtin: SEDP ST0 6539d3b:247794c2:39d0f7dd:103 reliable volatile writer unnamed: (default).lab-1798618750-3845/OtherTestMessage NEW ssm=0) QOS={user_data=0<>,topic_name="lab-1798618750-3845",type_name="OtherTestMessage",topic_data=0<
+1798618751.309153 [37] dq.builtin: SEDP ST0 6539d3b:247794c2:39d0f7dd:103 reliable volatile writer unnamed: (default).lab-1798618750-3845/OtherTestMessage known ssm=0) QOS={user_data=0<>,topic_name="lab-1798618750-3845",type_name="OtherTestMessage",topic_data=

@@ -1,0 +1,51 @@
+# Case F — a restarted peer — generated 2026-12-30T08:19:48Z
+The subscriber stays; a first publisher writes five samples without the marker and leaves without a word; its lease of four seconds ends and it is forgotten; a second publisher, another participant with another GUID, writes the other five and the marker. The subscriber accepts the second writer only because the first one is gone (DDS_ALLOW_RESTART), and its trace names both participants and the expiry.
+topic=lab-f-1798618788-15777 DDS_DOMAIN_ID=37 DDS_PUB_COUNT=10 (sub) 5 (each pub) DDS_LEASE_S=4
+
+## F1: first publisher, five samples, no marker — 2026-12-30T08:19:49Z
+publisher 1 exit=0
+interop_pub: domain 37 topic "lab-f-1798618788-15777" type InteropTestMessage participant b867e6a161525fb90b9cc64f00000103 index 8
+interop_pub: matched a reader
+#1 id=0 value=0 text=hello
+#2 id=1 value=10 text=hello
+#3 id=2 value=20 text=hello
+#4 id=3 value=30 text=hello
+#5 id=4 value=40 text=hello
+OK: wrote 5 samples without the marker
+--- waiting nine seconds: the lease of the first publisher ends after four without an announcement
+## F2: second publisher, the other five and the marker — 2026-12-30T08:19:59Z
+publisher 2 exit=0
+interop_pub: domain 37 topic "lab-f-1798618788-15777" type InteropTestMessage participant 31ed926e560bd92d411eaea300000103 index 8
+interop_pub: matched a reader
+#1 id=5 value=50 text=hello
+#2 id=6 value=60 text=hello
+#3 id=7 value=70 text=hello
+#4 id=8 value=80 text=hello
+#5 id=9 value=90 text=hello
+OK: wrote 5 samples and the marker
+subscriber exit=0
+--- subscriber: every line but the periodic counters and the SEDP echoes
+interop_sub: domain 37 topic "lab-f-1798618788-15777" type InteropTestMessage waiting for 10 samples and the marker
+interop_sub: writer b867e6a161525fb90b9cc64f00000103 participant b867e6a161525fb90b9cc64f000001c1
+#1 id=0 value=0 text=hello
+#2 id=1 value=10 text=hello
+#3 id=2 value=20 text=hello
+#4 id=3 value=30 text=hello
+#5 id=4 value=40 text=hello
+interop_sub: restart: writer b867e6a161525fb90b9cc64f00000103 participant b867e6a161525fb90b9cc64f000001c1 forgotten (1 expiry so far); writer 31ed926e560bd92d411eaea300000103 participant 31ed926e560bd92d411eaea3000001c1 took over
+#6 id=5 value=50 text=hello
+#7 id=6 value=60 text=hello
+#8 id=7 value=70 text=hello
+#9 id=8 value=80 text=hello
+#10 id=9 value=90 text=hello
+OK: received all 10 samples (1 restart(s))
+--- subscriber: the counters around the expiry (known=1, then known=0 with expired=1, then known=1 again)
+     10 rx=0 known=0 expired=0 []
+      1 rx=2 known=1 expired=0 [b867e6a161525fb90b9cc64f000001c1]
+      1 rx=4 known=1 expired=0 [b867e6a161525fb90b9cc64f000001c1]
+     44 rx=5 known=1 expired=0 [b867e6a161525fb90b9cc64f000001c1]
+     51 rx=5 known=0 expired=1 []
+      1 rx=6 known=1 expired=1 [31ed926e560bd92d411eaea3000001c1]
+      1 rx=8 known=1 expired=1 [31ed926e560bd92d411eaea3000001c1]
+      1 rx=10 known=1 expired=1 [31ed926e560bd92d411eaea3000001c1]
+      1 rx=11 known=1 expired=1 [31ed926e560bd92d411eaea3000001c1]

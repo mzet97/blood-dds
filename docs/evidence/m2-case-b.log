@@ -1,0 +1,109 @@
+# Case B — Blood -> Blood — generated 2026-12-30T08:17:14Z
+
+## B1: Blood subscriber, Blood publisher (expected PASS) — 2026-12-30T08:17:14Z
+topic=lab-1798618634-32260 DDS_DOMAIN_ID=37 DDS_PUB_COUNT=10 (unless a side's env says otherwise)
+subscriber: /home/zet/blooddds-lab/bin/blood_interop_sub
+  env: DDS_ADDRESS=10.255.255.254 DDS_PARTICIPANT_INDEX=7
+publisher:  /home/zet/blooddds-lab/bin/blood_interop_pub
+  env: DDS_ADDRESS=10.255.255.254 DDS_PARTICIPANT_INDEX=8
+publisher exit=0 subscriber exit=0
+--- publisher stdout/stderr
+interop_pub: domain 37 topic "lab-1798618634-32260" type InteropTestMessage participant 2513061abcf3a00717cb367500000103 index 8
+interop_pub: matched a reader
+#1 id=0 value=0 text=hello
+#2 id=1 value=10 text=hello
+#3 id=2 value=20 text=hello
+#4 id=3 value=30 text=hello
+#5 id=4 value=40 text=hello
+#6 id=5 value=50 text=hello
+#7 id=6 value=60 text=hello
+#8 id=7 value=70 text=hello
+#9 id=8 value=80 text=hello
+#10 id=9 value=90 text=hello
+OK: wrote 10 samples and the marker
+--- subscriber stdout/stderr
+interop_sub: domain 37 topic "lab-1798618634-32260" type InteropTestMessage waiting for 10 samples and the marker
+interop_sub: writer 2513061abcf3a00717cb367500000103 participant 2513061abcf3a00717cb3675000001c1
+#1 id=0 value=0 text=hello
+#2 id=1 value=10 text=hello
+#3 id=2 value=20 text=hello
+#4 id=3 value=30 text=hello
+#5 id=4 value=40 text=hello
+#6 id=5 value=50 text=hello
+#7 id=6 value=60 text=hello
+#8 id=7 value=70 text=hello
+#9 id=8 value=80 text=hello
+#10 id=9 value=90 text=hello
+OK: received all 10 samples (0 restart(s))
+
+## B2: Blood subscriber, Blood publisher (expected PASS) — 2026-12-30T08:17:16Z
+topic=lab-1798618636-17684 DDS_DOMAIN_ID=37 DDS_PUB_COUNT=10 (unless a side's env says otherwise)
+subscriber: /home/zet/blooddds-lab/bin/blood_interop_sub
+  env: DDS_ADDRESS=10.255.255.254 DDS_PARTICIPANT_INDEX=7
+publisher:  /home/zet/blooddds-lab/bin/blood_interop_pub
+  env: DDS_ADDRESS=10.255.255.254 DDS_PARTICIPANT_INDEX=8
+publisher exit=0 subscriber exit=0
+--- publisher stdout/stderr
+interop_pub: domain 37 topic "lab-1798618636-17684" type InteropTestMessage participant 4ffbeae20781c2ce26e8bd7d00000103 index 8
+interop_pub: matched a reader
+#1 id=0 value=0 text=hello
+#2 id=1 value=10 text=hello
+#3 id=2 value=20 text=hello
+#4 id=3 value=30 text=hello
+#5 id=4 value=40 text=hello
+#6 id=5 value=50 text=hello
+#7 id=6 value=60 text=hello
+#8 id=7 value=70 text=hello
+#9 id=8 value=80 text=hello
+#10 id=9 value=90 text=hello
+OK: wrote 10 samples and the marker
+--- subscriber stdout/stderr
+interop_sub: domain 37 topic "lab-1798618636-17684" type InteropTestMessage waiting for 10 samples and the marker
+interop_sub: writer 4ffbeae20781c2ce26e8bd7d00000103 participant 4ffbeae20781c2ce26e8bd7d000001c1
+#1 id=0 value=0 text=hello
+#2 id=1 value=10 text=hello
+#3 id=2 value=20 text=hello
+#4 id=3 value=30 text=hello
+#5 id=4 value=40 text=hello
+#6 id=5 value=50 text=hello
+#7 id=6 value=60 text=hello
+#8 id=7 value=70 text=hello
+#9 id=8 value=80 text=hello
+#10 id=9 value=90 text=hello
+OK: received all 10 samples (0 restart(s))
+
+## B3: Blood subscriber, Blood publisher (expected PASS) — 2026-12-30T08:17:18Z
+topic=lab-1798618638-15533 DDS_DOMAIN_ID=37 DDS_PUB_COUNT=10 (unless a side's env says otherwise)
+subscriber: /home/zet/blooddds-lab/bin/blood_interop_sub
+  env: DDS_ADDRESS=10.255.255.254 DDS_PARTICIPANT_INDEX=7
+publisher:  /home/zet/blooddds-lab/bin/blood_interop_pub
+  env: DDS_ADDRESS=10.255.255.254 DDS_PARTICIPANT_INDEX=8
+publisher exit=0 subscriber exit=0
+--- publisher stdout/stderr
+interop_pub: domain 37 topic "lab-1798618638-15533" type InteropTestMessage participant 49d60745e9d9e2e596f5aea300000103 index 8
+interop_pub: matched a reader
+#1 id=0 value=0 text=hello
+#2 id=1 value=10 text=hello
+#3 id=2 value=20 text=hello
+#4 id=3 value=30 text=hello
+#5 id=4 value=40 text=hello
+#6 id=5 value=50 text=hello
+#7 id=6 value=60 text=hello
+#8 id=7 value=70 text=hello
+#9 id=8 value=80 text=hello
+#10 id=9 value=90 text=hello
+OK: wrote 10 samples and the marker
+--- subscriber stdout/stderr
+interop_sub: domain 37 topic "lab-1798618638-15533" type InteropTestMessage waiting for 10 samples and the marker
+interop_sub: writer 49d60745e9d9e2e596f5aea300000103 participant 49d60745e9d9e2e596f5aea3000001c1
+#1 id=0 value=0 text=hello
+#2 id=1 value=10 text=hello
+#3 id=2 value=20 text=hello
+#4 id=3 value=30 text=hello
+#5 id=4 value=40 text=hello
+#6 id=5 value=50 text=hello
+#7 id=6 value=60 text=hello
+#8 id=7 value=70 text=hello
+#9 id=8 value=80 text=hello
+#10 id=9 value=90 text=hello
+OK: received all 10 samples (0 restart(s))

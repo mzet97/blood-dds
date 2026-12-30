@@ -1,0 +1,152 @@
+# M2 independence audit — generated 2026-12-30T08:16:07Z
+## blood-cdr — commit f8ea2f4 — 6 .blood files
+$ grep -rn -i -E "extern service|\bffi\b|allow_ffi|allow_callbacks|std\.os\.Libc|std\.sys\.Process|@export|abi\.C|std\.Unsafe|\.spawn|Command" --include='*.blood' (excluding .blood/ build dir)
+[grep exit 1 — 1 means no match]
+$ manifests
+--- package.blood
+Package {
+    name: "blood_cdr"
+    version: "0.1.1"
+}
+--- workspace.blood
+Workspace {
+    members: [".", "examples"]
+    toolchain: "0.0.26"
+}
+--- examples/package.blood
+Package {
+    name: "blood_cdr_examples"
+    version: "0.1.0"
+    entry: "blood_cdr_examples.main"
+    deps: [
+        Dep { name: "blood_cdr", source: .Path { path: ".." } }
+    ]
+}
+## blood-udp — commit bebf8b2 — 17 .blood files
+$ grep -rn -i -E "extern service|\bffi\b|allow_ffi|allow_callbacks|std\.os\.Libc|std\.sys\.Process|@export|abi\.C|std\.Unsafe|\.spawn|Command" --include='*.blood' (excluding .blood/ build dir)
+[grep exit 1 — 1 means no match]
+$ manifests
+--- package.blood
+Package {
+    name: "blood_udp"
+    version: "0.2.0"
+}
+--- workspace.blood
+Workspace {
+    members: [".", "examples"]
+    toolchain: "0.0.26"
+}
+--- examples/package.blood
+Package {
+    name: "blood_udp_examples"
+    version: "0.1.0"
+    entry: "blood_udp_examples.main"
+    deps: [
+        Dep { name: "blood_udp", source: .Path { path: ".." } }
+    ]
+}
+## blood-rtps — commit 6a8a6c7 — 13 .blood files
+$ grep -rn -i -E "extern service|\bffi\b|allow_ffi|allow_callbacks|std\.os\.Libc|std\.sys\.Process|@export|abi\.C|std\.Unsafe|\.spawn|Command" --include='*.blood' (excluding .blood/ build dir)
+[grep exit 1 — 1 means no match]
+$ manifests
+--- package.blood
+Package {
+    name: "blood_rtps"
+    version: "0.2.0"
+}
+--- workspace.blood
+Workspace {
+    members: [".", "examples"]
+    toolchain: "0.0.26"
+}
+--- examples/package.blood
+Package {
+    name: "blood_rtps_examples"
+    version: "0.1.0"
+    entry: "blood_rtps_examples.main"
+    deps: [
+        Dep { name: "blood_rtps", source: .Path { path: ".." } }
+    ]
+}
+## blood-idl — commit ef8de6e — 5 .blood files
+$ grep -rn -i -E "extern service|\bffi\b|allow_ffi|allow_callbacks|std\.os\.Libc|std\.sys\.Process|@export|abi\.C|std\.Unsafe|\.spawn|Command" --include='*.blood' (excluding .blood/ build dir)
+[grep exit 1 — 1 means no match]
+$ manifests
+--- package.blood
+Package {
+    name: "blood_idl"
+    version: "0.1.0"
+}
+--- workspace.blood
+Workspace {
+    members: [".", "examples"]
+    toolchain: "0.0.26"
+}
+--- examples/package.blood
+Package {
+    name: "blood_idl_examples"
+    version: "0.1.0"
+    entry: "blood_idl_examples.main"
+    deps: [
+        Dep { name: "blood_idl", source: .Path { path: ".." } }
+    ]
+}
+## BloodDDS — commit 7214964 — 30 .blood files
+$ grep -rn -i -E "extern service|\bffi\b|allow_ffi|allow_callbacks|std\.os\.Libc|std\.sys\.Process|@export|abi\.C|std\.Unsafe|\.spawn|Command" --include='*.blood' (excluding .blood/ build dir)
+[grep exit 1 — 1 means no match]
+$ manifests
+--- package.blood
+Package {
+    name: "blood_dds"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "blood_cdr", source: .Git { url: "https://github.com/mzet97/blood-cdr.git", tag: "v0.1.1" } }
+        Dep { name: "blood_rtps", source: .Git { url: "https://github.com/mzet97/blood-rtps.git", tag: "v0.2.0" } }
+        Dep { name: "blood_udp", source: .Git { url: "https://github.com/mzet97/blood-udp.git", tag: "v0.2.0" }, caps: [.Net, .Clock] }
+    ]
+}
+--- workspace.blood
+Workspace {
+    members: [".", "examples"]
+    toolchain: "0.0.26"
+}
+--- examples/package.blood
+Package {
+    name: "blood_dds_examples"
+    version: "0.1.0"
+    entry: "blood_dds_examples.explicit_sub.main"
+    deps: [
+        Dep { name: "blood_dds", source: .Path { path: ".." }, caps: [.Net, .Clock] }
+        Dep { name: "blood_cdr", source: .Git { url: "https://github.com/mzet97/blood-cdr.git", tag: "v0.1.1" } }
+        Dep { name: "blood_rtps", source: .Git { url: "https://github.com/mzet97/blood-rtps.git", tag: "v0.2.0" } }
+        Dep { name: "blood_udp", source: .Git { url: "https://github.com/mzet97/blood-udp.git", tag: "v0.2.0" }, caps: [.Net, .Clock] }
+    ]
+}
+
+## total .blood files audited: 71
+## dependency graph (package.lock pins)
+--- BloodDDS/package.lock
+      name: "blood_cdr"
+      commit: "f8ea2f463566809a5fde30686d2c30b55bc75e97"
+      name: "blood_rtps"
+      commit: "6a8a6c79ee254a99510ea883806ed1a6a52c510c"
+      name: "blood_udp"
+      commit: "bebf8b2d53afe1bb0fbb3c584e1e1200b013e0bf"
+      caps: [.Clock, .Net]
+
+## what the Blood interop binaries link (readelf -d | grep NEEDED)
+--- blood_interop_sub
+ 0x0000000000000001 (NEEDED)             Shared library: [libc.so.6]
+--- blood_interop_pub
+ 0x0000000000000001 (NEEDED)             Shared library: [libc.so.6]
+
+## AUDIT-02: Blood -> Blood under env -i
+env -i PATH=$HOME/.local/bin:/usr/bin:/bin HOME=$HOME DDS_DOMAIN_ID=37 DDS_TOPIC_NAME=audit-1798618569 DDS_PUB_COUNT=10 DDS_ADDRESS=10.255.255.254
+publisher exit=0
+subscriber exit=0
+/home/zet/blooddds-lab/bin/m2_pub.out:OK: wrote 10 samples and the marker
+/home/zet/blooddds-lab/bin/m2_sub.out:OK: received all 10 samples (0 restart(s))
+
+## by comparison: the third-party DDS the Rust examples link
+$ ldd interop_pub | grep ddsc
+	libddsc.so.11 => /home/zet/blooddds-lab/cyclonedds-rust/target/debug/build/cyclonedds-rust-sys/6fe74d110dd648ea/out/cyclonedds-build/cyclonedds/lib/libddsc.so.11 (0x000074f84effb000)

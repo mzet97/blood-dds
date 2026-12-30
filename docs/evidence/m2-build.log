@@ -1,0 +1,12 @@
+# Blood interop examples — built 2026-12-30T08:16:03Z
+BloodDDS commit 7214964  dirty_files=9
+$ blood build blood_dds_examples.interop_sub.main -o /home/zet/blooddds-lab/bin/blood_interop_sub
+ok: built blood_dds_examples.interop_sub.main -> /home/zet/blooddds-lab/bin/blood_interop_sub
+[exit 0]
+$ blood build blood_dds_examples.interop_pub.main -o /home/zet/blooddds-lab/bin/blood_interop_pub
+ok: built blood_dds_examples.interop_pub.main -> /home/zet/blooddds-lab/bin/blood_interop_pub
+[exit 0]
+--- readelf -d blood_interop_sub | grep NEEDED
+ 0x0000000000000001 (NEEDED)             Shared library: [libc.so.6]
+--- readelf -d blood_interop_pub | grep NEEDED
+ 0x0000000000000001 (NEEDED)             Shared library: [libc.so.6]
