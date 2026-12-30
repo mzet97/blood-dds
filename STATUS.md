@@ -15,7 +15,8 @@ testes, `blood_udp` 14, `blood_rtps` 41, `blood_dds` 35). A matriz interopera co
 casam (E1–E4) e o controle positivo passa (E5), **F** par reiniciado (lease expira, GUID novo,
 novo match). Auditoria de independência limpa (AUDIT-01/02). As quatro bibliotecas estão
 publicadas no GitHub por tag: `blood-cdr` v0.1.1, `blood-rtps` v0.2.0, `blood-udp` v0.2.0 e
-`blood-dds` v0.1.0 — o `blood_dds` declara as dependências por tag `https://`, e um consumidor
+`blood-dds` v0.1.0 (e v0.1.1, a mesma biblioteca com a receita de instalação do README
+corrigida) — o `blood_dds` declara as dependências por tag `https://`, e um consumidor
 limpo as adiciona do GitHub e roda (`docs/evidence/m2-publish.log`). Critério de avanço
 atendido, com uma pendência declarada: a captura independente do Caso D (ENV-21). Evidências:
 `docs/evidence/m2-*.log`.
@@ -84,13 +85,17 @@ atendido, com uma pendência declarada: a captura independente do Caso D (ENV-21
 | https://github.com/mzet97/blood-cdr | v0.1.0 / **v0.1.1** | `cfa1057` / `f8ea2f4` | listado ("already listed", Source listing em v0.1.0); v0.1.1 entra na checagem horária |
 | https://github.com/mzet97/blood-rtps | v0.1.0 / **v0.2.0** | `8b5f880` / `6a8a6c7` | listado (idem); v0.2.0 entra na checagem horária |
 | https://github.com/mzet97/blood-udp | v0.1.0 / **v0.2.0** | `f2a3fb2` / `bebf8b2` | listado (idem); v0.2.0 entra na checagem horária |
-| https://github.com/mzet97/blood-dds | **v0.1.0** | `ef3920a` (evidências do M2) | formulário enviado em 30/12 08:25Z: "is in the source check queue"; listagem após o próximo build |
+| https://github.com/mzet97/blood-dds | **v0.1.0** / **v0.1.1** | `ef3920a` (evidências do M2) / `5d62100` | formulário enviado em 30/12 08:25Z: "is in the source check queue"; listagem após o próximo build |
+
+`v0.1.1` é a mesma biblioteca de `v0.1.0` com o README corrigido: a receita de instalação da
+`v0.1.0` mandava adicionar `blood-dds` primeiro e o `blood pkg add` para com exit 3; a tag já
+estava enviada, então não foi movida — o `CHANGELOG` e o `m2-publish.log` contam isso.
 
 Os quatro são públicos, MIT, com o tópico `blood-so`. Um consumidor limpo adiciona
-`blood-dds@v0.1.0` do GitHub (e as três bibliotecas que ele resolve), `blood pkg lock` → 4
-verified, compila e troca duas amostras tipadas em loopback: `docs/evidence/m2-publish.log`
+`blood-dds` do GitHub nas duas tags (e as três bibliotecas que ele resolve), `blood pkg lock`
+→ 4 verified, compila e troca duas amostras tipadas em loopback: `docs/evidence/m2-publish.log`
 (`bash docs/evidence/run-m2.sh publish` mais os metadados do `gh` e o formulário no topo).
-Publicado e verificado em 30/12/2026, 08h20–08h27Z.
+Publicado e verificado em 30/12/2026, 08h20–08h32Z.
 
 ## Falhas reproduzíveis
 

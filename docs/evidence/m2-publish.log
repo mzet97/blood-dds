@@ -1,4 +1,4 @@
-# M2 publication — GitHub repositories (gh repo view, Windows side) — 2026-12-30T08:26:09Z
+# M2 publication — GitHub repositories (gh repo view, Windows side) — 2026-12-30T08:31:41Z
 {"license":"MIT License","name":"blood-cdr","topics":["blood-so"],"url":"https://github.com/mzet97/blood-cdr","visibility":"PUBLIC"}
 tag v0.1.0 -> cfa1057  (v0.1.0 — XCDR1 writer and reader with hand-built LE/BE vectors (BloodDDS M1))  on GitHub: 6d041f49c0b6
 tag v0.1.1 -> f8ea2f4  (v0.1.1 — the padding count in the encapsulation options (XTypes 1.3 7.6.3.1.2) (BloodDDS)  on GitHub: afc6e01529f4
@@ -10,9 +10,97 @@ tag v0.1.0 -> f2a3fb2  (v0.1.0 — UDP receive classification and socket/timer r
 tag v0.2.0 -> bebf8b2  (v0.2.0 — simulated network with a virtual clock and scripted faults (BloodDDS M2))  on GitHub: 3e8a49cea265
 {"createdAt":"2026-12-30T08:20:42Z","license":"MIT License","name":"blood-dds","topics":["blood","blood-so","dds","pubsub","rtps"],"url":"https://github.com/mzet97/blood-dds","visibility":"PUBLIC"}
 tag v0.1.0 -> ef3920a  (v0.1.0 — DDSI-RTPS 2.5 over UDP/IPv4 with SPDP by unicast, reliable SEDP, the typed API,)  on GitHub: ffee7cb251fc
+tag v0.1.1 -> 5d62100  (v0.1.1 — the library of v0.1.0; the README's install recipe corrected (BloodDDS M2))  on GitHub: bd9a1b0b9f08
 
 The annotated tag objects GitHub answers for each tag (ls-remote) differ from the commits they name;
-the consumer check below resolves the commits: blood_dds ef3920a, blood_rtps 6a8a6c7, blood_cdr f8ea2f4, blood_udp bebf8b2.
+the consumer checks below resolve the commits.
+
+# M2 publication — consumer check from GitHub — generated 2026-12-30T08:31:04Z
+# the release checked: v0.1.1 (version of BloodDDS/package.blood)
+$ blood pkg add github:mzet97/blood-udp@v0.2.0 --name blood_udp --caps .Net,.Clock
+pkg: added blood_udp
+  Dep { name: "blood_udp", source: .Git { url: "https://github.com/mzet97/blood-udp.git", tag: "v0.2.0" }, caps: [.Clock, .Net] }
+  + blood_udp 0.2.0 (bebf8b2d53af)
+[exit 0]
+$ blood pkg add github:mzet97/blood-dds@v0.1.1 --name blood_dds --caps .Net,.Clock
+pkg: added blood_dds
+  Dep { name: "blood_dds", source: .Git { url: "https://github.com/mzet97/blood-dds.git", tag: "v0.1.1" }, caps: [.Clock, .Net] }
+  + blood_cdr 0.1.1 (f8ea2f463566)
+  + blood_dds 0.1.1 (5d62100b4268)
+  + blood_rtps 0.2.0 (6a8a6c79ee25)
+[exit 0]
+$ blood pkg add github:mzet97/blood-rtps@v0.2.0 --name blood_rtps
+pkg: added blood_rtps
+  Dep { name: "blood_rtps", source: .Git { url: "https://github.com/mzet97/blood-rtps.git", tag: "v0.2.0" } }
+[exit 0]
+$ blood pkg add github:mzet97/blood-cdr@v0.1.1 --name blood_cdr
+pkg: added blood_cdr
+  Dep { name: "blood_cdr", source: .Git { url: "https://github.com/mzet97/blood-cdr.git", tag: "v0.1.1" } }
+[exit 0]
+$ blood pkg lock
+pkg: 4 verified dependencies
+[exit 0]
+--- package.blood
+Package {
+    name: "consumer_check"
+    version: "0.0.0"
+    entry: "consumer_check.main"
+    deps: [Dep { name: "blood_udp", source: .Git { url: "https://github.com/mzet97/blood-udp.git", tag: "v0.2.0" }, caps: [.Clock, .Net] }, Dep { name: "blood_dds", source: .Git { url: "https://github.com/mzet97/blood-dds.git", tag: "v0.1.1" }, caps: [.Clock, .Net] }, Dep { name: "blood_rtps", source: .Git { url: "https://github.com/mzet97/blood-rtps.git", tag: "v0.2.0" } }, Dep { name: "blood_cdr", source: .Git { url: "https://github.com/mzet97/blood-cdr.git", tag: "v0.1.1" } }]
+}
+--- package.lock
+Lock {
+  deps: [
+    LockedDep {
+      name: "blood_cdr"
+      url: "https://github.com/mzet97/blood-cdr.git"
+      version: "0.1.1"
+      ref: "refs/tags/v0.1.1"
+      commit: "f8ea2f463566809a5fde30686d2c30b55bc75e97"
+      hash: "blake3:1c37fd662ec431cfaa0d218b023385eb11d60dd404664b90c0511c7544bef6ed"
+    }
+    LockedDep {
+      name: "blood_dds"
+      url: "https://github.com/mzet97/blood-dds.git"
+      version: "0.1.1"
+      ref: "refs/tags/v0.1.1"
+      commit: "5d62100b4268a93855c723e46e22703e48ee388a"
+      hash: "blake3:4d0e99753eeaa38865f5ce2995b7a874ba3af319c64c10a1fcad777bdb1ee128"
+      deps: ["blood_cdr", "blood_rtps", "blood_udp"]
+      caps: [.Clock, .Net]
+    }
+    LockedDep {
+      name: "blood_rtps"
+      url: "https://github.com/mzet97/blood-rtps.git"
+      version: "0.2.0"
+      ref: "refs/tags/v0.2.0"
+      commit: "6a8a6c79ee254a99510ea883806ed1a6a52c510c"
+      hash: "blake3:411c3ea0540fc32325791c94c7e411e1c28da569a84b84a3bd5653bdcda821d2"
+    }
+    LockedDep {
+      name: "blood_udp"
+      url: "https://github.com/mzet97/blood-udp.git"
+      version: "0.2.0"
+      ref: "refs/tags/v0.2.0"
+      commit: "bebf8b2d53afe1bb0fbb3c584e1e1200b013e0bf"
+      hash: "blake3:b06fc9ec74201b9c34dd514818ae7bc595a667020c6e38a997e82eae85bfff85"
+      caps: [.Clock, .Net]
+    }
+  ]
+}
+$ blood check
+ok: check
+[exit 0]
+$ blood lint
+ok: 0 lint findings
+[exit 0]
+$ blood build consumer_check.main -o /home/zet/blooddds-lab/bin/consumer_check_m2
+ok: built consumer_check.main -> /home/zet/blooddds-lab/bin/consumer_check_m2
+[exit 0]
+$ /home/zet/blooddds-lab/bin/consumer_check_m2
+consumer_check: #7 warm
+consumer_check: #8 warmer
+consumer_check: typed samples=2 user port of domain 37 index 0=16661 versions cdr=3 rtps=2.3
+[exit 0]
 
 # M2 publication — consumer check from GitHub — generated 2026-12-30T08:23:26Z
 $ blood pkg add github:mzet97/blood-udp@v0.2.0 --name blood_udp --caps .Net,.Clock
@@ -109,7 +197,8 @@ The page says: "Submissions join the source check queue. We check batches every 
 Verified arrivals can appear in New projects before the next full site build, scheduled every
 four hours." A "Check project" one minute later still answered "missing from the published
 directory" — the listing comes with the build. The repository also carries the GitHub topic
-"blood-so" ("We look for tagged projects hourly").
+"blood-so" ("We look for tagged projects hourly"). The directory lists repositories, not
+tags; the form was not sent again for v0.1.1.
 
 # M2 publication — the directory on the same day — 2026-12-30T08:27Z
 "Check project" for the three libraries of M1: "mzet97/blood-cdr is already listed."
@@ -120,3 +209,12 @@ version 0.1.0", Blood 0.0.26, source revision 8b5f8805, "checked on 30 Dec 2026"
 v0.1.0; v0.1.1 (cdr) and v0.2.0 (rtps, udp) were pushed today and are to be picked up by the
 hourly check of tagged projects. blood-dds is to appear after the next build: to be confirmed
 at https://blood.so/project/mzet97--blood-dds/ .
+
+# Why v0.1.1 — 2026-12-30T08:28Z
+The first consumer check (v0.1.0, above) ran with the recipe the README of v0.1.0 did not
+have: that README told a consumer to add blood-dds first, and the first attempt at this very
+consumer stopped at `blood pkg add github:mzet97/blood-dds@v0.1.0` with exit 3, "authority
+approval required (no files modified)", and then at `blood pkg lock` with "the grant's via must
+start at a root Dep, not blood_dds". Adding blood_udp first made every step pass. v0.1.0 was
+already pushed, so the tag stayed where it was and v0.1.1 carries the corrected README and no
+other change; its consumer check follows above.
