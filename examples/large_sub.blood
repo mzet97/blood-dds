@@ -164,7 +164,7 @@ fn run() -> u8 needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, 
     }
     let complete = s.marker && s.ids.len() == cfg.count && s.duplicates == 0 && s.rejections.len() == 0
     if complete {
-        blood_dds_examples.interop.say("OK: received all ${cfg.count} samples of $bytes octets and the marker")?
+        blood_dds_examples.interop.say("OK: received all ${cfg.count} samples of $bytes octets and the marker, in ${blood_dds_examples.interop.fragments_received(p, reader.guid)} DATA_FRAGs")?
         0u8
     } else {
         if s.marker {

@@ -280,3 +280,18 @@ pub fn refusal(p: blood_dds.DomainParticipant) -> str {
 pub fn last_sedp(p: blood_dds.DomainParticipant) -> str {
     p.core.last_sedp.clone()
 }
+
+/// How many DATA_FRAGs the reader `reader` of ours was offered, over every writer it matched:
+/// what the re-assembly worked from, for the final line of the large-data examples.
+pub fn fragments_received(p: blood_dds.DomainParticipant, reader: blood_rtps.Guid) -> u64 {
+    let total: u64 = 0
+    let es = p.core.endpoints
+    for i in 0..es.len() {
+        if !es[i].is_writer && es[i].guid == reader {
+            for k in 0..es[i].readers.len() {
+                total += es[i].readers[k].state.frag_stats.received
+            }
+        }
+    }
+    total
+}
