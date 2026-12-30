@@ -69,7 +69,7 @@ fn ok_sends(move r: Result<Vec<blood_dds.Datagram>, str>) -> Vec<blood_dds.Datag
     }
 }
 
-fn ok_samples(move r: Result<Vec<blood_dds.Sample>, str>) -> Vec<blood_dds.Sample> {
+fn ok_samples(move r: Result<Vec<blood_dds.RawSample>, str>) -> Vec<blood_dds.RawSample> {
     match r {
         .Ok(x) => x,
         .Err(m) => {
@@ -312,7 +312,7 @@ fn a_write(mut l: Lab, n: u8) -> Vec<blood_dds.Datagram> {
 }
 
 /// B takes what its reader has.
-fn b_take(mut l: Lab) -> Vec<blood_dds.Sample> {
+fn b_take(mut l: Lab) -> Vec<blood_dds.RawSample> {
     let r = l.b.take(l.r)
     ok_samples(move r)
 }

@@ -13,7 +13,7 @@ pub struct Datagram {
 
 /// A sample received from a remote writer: the writer, its sequence number and the
 /// SerializedPayload (encapsulation included), owned.
-pub struct Sample {
+pub struct RawSample {
     pub writer: blood_rtps.Guid
     pub sn: u64
     /// The kind of change: blood_rtps.CHANGE_ALIVE, CHANGE_DISPOSE or CHANGE_UNREGISTER.
@@ -46,7 +46,7 @@ pub struct LocalEndpoint {
     /// A reader's reception state per matched writer.
     pub readers: Vec<ReaderState>
     /// Samples waiting to be taken, oldest first, at most `qos.depth`.
-    pub queue: Vec<Sample>
+    pub queue: Vec<RawSample>
 }
 
 /// A participant heard of through SPDP, and when its lease ends.

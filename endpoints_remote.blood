@@ -127,7 +127,7 @@ fn receive_user_sample(mut p: Participant, mut out: Vec<Pending>, i: u64, k: u64
         return
     }
     p.endpoints[i].readers[k].state.last_sn = sn
-    p.endpoints[i].queue.push(Sample { writer, sn, payload: payload.to_vec(), kind })
+    p.endpoints[i].queue.push(RawSample { writer, sn, payload: payload.to_vec(), kind })
     p.stats.samples_received += 1
     trim_queue(mut p, i)
 }
@@ -136,7 +136,7 @@ fn receive_user_sample(mut p: Participant, mut out: Vec<Pending>, i: u64, k: u64
 fn deliver_ready(mut p: Participant, i: u64, k: u64, writer: blood_rtps.Guid) {
     let ready = std.mem.take(mut p.endpoints[i].readers[k].state.ready)
     for s in move ready {
-        p.endpoints[i].queue.push(Sample { writer, sn: s.sn, payload: s.payload, kind: s.kind })
+        p.endpoints[i].queue.push(RawSample { writer, sn: s.sn, payload: s.payload, kind: s.kind })
         p.stats.samples_received += 1
     }
     trim_queue(mut p, i)

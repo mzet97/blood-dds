@@ -84,7 +84,7 @@ fn add_endpoint(mut p: Participant, writer: bool, move topic: str, move type_nam
         last_sn: 0,
         matches: Vec.new<blood_rtps.Guid>(),
         readers: Vec.new<ReaderState>(),
-        queue: Vec.new<Sample>(),
+        queue: Vec.new<RawSample>(),
     })
     let i = p.endpoints.len() - 1
     let pendings: Vec<Pending> = Vec.new<Pending>()

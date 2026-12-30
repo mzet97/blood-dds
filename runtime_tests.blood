@@ -54,8 +54,8 @@ fn both_matched(mut a: DomainParticipant, mut b: DomainParticipant, writer: bloo
 }
 
 /// Pumps `p` until `reader` holds `count` samples or the deadline passes; returns what it holds.
-fn collect(mut p: DomainParticipant, reader: blood_rtps.Guid, count: u64, deadline_ns: u64) -> Vec<Sample> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
-    let got: Vec<Sample> = []
+fn collect(mut p: DomainParticipant, reader: blood_rtps.Guid, count: u64, deadline_ns: u64) -> Vec<RawSample> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let got: Vec<RawSample> = []
     let done = false
     while !done {
         match Participant.take(mut p.core, reader) {

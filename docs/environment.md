@@ -419,6 +419,31 @@ Facts added while writing the participant (M2, continued):
   what the protocol promises (one remote participant on each side), not a count of datagrams.
 - **`blood test --seeds 0:64` skips the socket tests** as "not a seeded test" and runs the one
   seeded test with 64 seeds; `picked=1` there is the design, not a loss.
+- **Generics, traits and capabilities combine as the typed API needs:** a `trait` method may
+  declare `fails { E }`; a generic function may carry `needs { … }`; a generic `struct` may
+  use its type parameter only in bounds (`struct Handle<T: Trait> { name: str }` is accepted);
+  explicit type arguments are written `Handle.make<Point>()`, needed when no argument names
+  the type.
+- **A `match` directly on a raising call is refused:** `match blood_cdr.Reader.new(bytes) { … }`
+  is `unhandled_failure`; bind `let r: Result<T, E> = try { f()? }` and match that.
+- **A trait's functions take their arguments by read:** `T.encode(move value)` is a
+  `convention_mismatch` — the parameter is `value: T` and the call passes `value`.
+- **Moving one field of an owned struct ends the struct:** `add(…, move topic.type_name, …)`
+  then `topic` again is `use_after_move`; a field kept is `.clone()`d.
+- **`dbg` takes a string by move:** a field of a list element is `.clone()`d first
+  (`move_from_index`); a counter compared with a literal is typed (`let rounds: u64 = 0`,
+  `untyped_literal`).
+- **A dot-receiver method called by its full path takes the receiver explicitly:**
+  `DomainParticipant.create_publisher()` with no argument is an `argument_arity_mismatch`;
+  `a.create_publisher()` is the form.
+- **A test filter is the whole name:** `blood test "a typed writer …"` is an unknown target;
+  `blood test "blood_dds.a typed writer …" --engine native` runs one test.
+- **`blood-lint.json` at the manifest root lists `affine` declarations:** a generic `Sample<T>`
+  whose parameter is not `Copy` is reported by `unmarked_copy` unless listed; structs that hold
+  only `Copy` values take `@derive(Copy)` (the gate is zero findings).
+- **`wait_for_match` pumps only its own participant:** with two participants on one thread
+  the other never answers while the first waits — a test pumps both, or performs the handshake
+  first (`a` polls once, `b` a few times) so that the answer is already waiting in the socket.
 
 ## Build performance on `/mnt/d` (drvfs)
 

@@ -76,7 +76,7 @@ pub fn Participant.write(mut p: Participant, writer: blood_rtps.Guid, move paylo
 }
 
 /// Takes the samples of `reader`, oldest first. The queue is emptied.
-pub fn Participant.take(mut p: Participant, reader: blood_rtps.Guid) -> Result<Vec<Sample>, str> {
+pub fn Participant.take(mut p: Participant, reader: blood_rtps.Guid) -> Result<Vec<RawSample>, str> {
     let i = match Participant.endpoint(p, reader) {
         .Some(i) => i,
         .None => return .Err("no endpoint with this GUID"),
@@ -88,7 +88,7 @@ pub fn Participant.take(mut p: Participant, reader: blood_rtps.Guid) -> Result<V
 }
 
 /// The samples of `reader` as they stand, oldest first. The queue is kept.
-pub fn Participant.read(p: Participant, reader: blood_rtps.Guid) -> Result<Vec<Sample>, str> {
+pub fn Participant.read(p: Participant, reader: blood_rtps.Guid) -> Result<Vec<RawSample>, str> {
     let i = match Participant.endpoint(p, reader) {
         .Some(i) => i,
         .None => return .Err("no endpoint with this GUID"),
@@ -96,9 +96,9 @@ pub fn Participant.read(p: Participant, reader: blood_rtps.Guid) -> Result<Vec<S
     if p.endpoints[i].is_writer {
         return .Err("the endpoint is not a reader")
     }
-    let out: Vec<Sample> = Vec.new<Sample>()
+    let out: Vec<RawSample> = Vec.new<RawSample>()
     for s in p.endpoints[i].queue {
-        out.push(Sample { writer: s.writer, sn: s.sn, payload: s.payload.view_of().to_vec(), kind: s.kind })
+        out.push(RawSample { writer: s.writer, sn: s.sn, payload: s.payload.view_of().to_vec(), kind: s.kind })
     }
     .Ok(out)
 }

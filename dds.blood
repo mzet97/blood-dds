@@ -1,0 +1,200 @@
+namespace blood_dds
+
+// The typed API (DDS 1.4 §§ 2.2.1, 2.2.2.5): a user type describes itself to the library,
+// topics, writers and readers of that type refuse values of any other type at compile time,
+// and what comes back is decoded. The core below stays in bytes: this file only encodes,
+// decodes and hands GUIDs over.
+
+/// What a user type gives the library: the name announced in SEDP as `PID_TYPE_NAME` — the
+/// IDL name, as the peers' IDL compiler announces it — and the CDR encoding of one value.
+/// Both directions report a failure as text.
+pub trait TypeSupport {
+    fn type_name() -> str
+    fn encode(value: Self) -> Result<Vec<u8>, str>
+    fn decode(bytes: Vec<u8>) -> Result<Self, str>
+}
+
+/// The text of a CDR error, for the implementers of `TypeSupport`.
+pub fn cdr_error(e: blood_cdr.Error) -> str {
+    match e {
+        .Truncated { at, needed } => "truncated at octet $at, needed $needed more",
+        .InvalidLength { at, len } => "invalid length $len at octet $at",
+        .BoundExceeded { at, len, bound } => "bound exceeded: $len octets for a string of at most $bound",
+        .UnterminatedString { at } => "string without a terminator at octet $at",
+        .EmbeddedNul { at } => "string with an embedded NUL at octet $at",
+        .InvalidUtf8 { at } => "string that is not UTF-8 at octet $at",
+        .UnknownRepresentation { at, id } => "unknown encapsulation $id at octet $at",
+        .InvalidOptions { at, options } => "encapsulation options $options at octet $at",
+        .TrailingBytes { at, count } => "$count octets after the value at octet $at",
+        .LengthTooLarge { len } => "sequence length $len above 32 bits",
+    }
+}
+
+/// A CDR result with its error turned into text.
+pub fn or_cdr_text<T>(move r: Result<T, blood_cdr.Error>) -> Result<T, str> {
+    match r {
+        .Ok(v) => .Ok(v),
+        .Err(e) => .Err(cdr_error(e)),
+    }
+}
+
+/// A topic of type `T`: its name, and the type name every endpoint of it announces.
+pub struct Topic<T: TypeSupport> {
+    pub name: str
+    pub type_name: str
+}
+
+pub fn Topic.new<T: TypeSupport>(move name: str) -> Topic<T> {
+    Topic { name, type_name: T.type_name() }
+}
+
+/// What a sample says about itself (DDS 1.4 § 2.2.2.5.4): in this release, who wrote it.
+@derive(Copy)
+pub struct SampleInfo {
+    /// The GUID of the writer that wrote the sample.
+    pub publication_handle: blood_rtps.Guid
+}
+
+/// One value of type `T` as a reader returns it.
+pub struct Sample<T: TypeSupport> {
+    pub data: T
+    pub info: SampleInfo
+}
+
+/// A writer of type `T`: the GUID of its endpoint and the topic it writes.
+pub struct DataWriter<T: TypeSupport> {
+    pub guid: blood_rtps.Guid
+    pub topic: Topic<T>
+}
+
+/// A reader of type `T`: the GUID of its endpoint and the topic it reads.
+pub struct DataReader<T: TypeSupport> {
+    pub guid: blood_rtps.Guid
+    pub topic: Topic<T>
+}
+
+/// A Publisher groups writers of one participant; it has no policy of its own in this release.
+@derive(Copy)
+pub struct Publisher {
+    pub participant: blood_rtps.Guid
+}
+
+/// A Subscriber groups readers of one participant; it has no policy of its own in this release.
+@derive(Copy)
+pub struct Subscriber {
+    pub participant: blood_rtps.Guid
+}
+
+pub fn DomainParticipant.create_publisher(p: DomainParticipant) -> Publisher {
+    Publisher { participant: Participant.guid(p.core) }
+}
+
+pub fn DomainParticipant.create_subscriber(p: DomainParticipant) -> Subscriber {
+    Subscriber { participant: Participant.guid(p.core) }
+}
+
+/// Creates a writer of `topic` on the participant and announces it to every known peer.
+pub fn DomainParticipant.create_writer<T: TypeSupport>(mut p: DomainParticipant, move topic: Topic<T>, qos: Qos) -> Result<DataWriter<T>, str> needs { std.sys.Net } {
+    let (guid, datagrams) = match Participant.add_writer(mut p.core, topic.name.clone(), topic.type_name.clone(), qos) {
+        .Ok(pair) => pair,
+        .Err(m) => return .Err(m),
+    }
+    DomainParticipant.send(mut p, datagrams)
+    .Ok(DataWriter { guid, topic })
+}
+
+/// Creates a reader of `topic` on the participant and announces it to every known peer.
+pub fn DomainParticipant.create_reader<T: TypeSupport>(mut p: DomainParticipant, move topic: Topic<T>, qos: Qos) -> Result<DataReader<T>, str> needs { std.sys.Net } {
+    let (guid, datagrams) = match Participant.add_reader(mut p.core, topic.name.clone(), topic.type_name.clone(), qos) {
+        .Ok(pair) => pair,
+        .Err(m) => return .Err(m),
+    }
+    DomainParticipant.send(mut p, datagrams)
+    .Ok(DataReader { guid, topic })
+}
+
+pub fn Publisher.create_writer<T: TypeSupport>(publisher: Publisher, mut p: DomainParticipant, move topic: Topic<T>, qos: Qos) -> Result<DataWriter<T>, str> needs { std.sys.Net } {
+    DomainParticipant.create_writer<T>(mut p, move topic, qos)
+}
+
+pub fn Subscriber.create_reader<T: TypeSupport>(subscriber: Subscriber, mut p: DomainParticipant, move topic: Topic<T>, qos: Qos) -> Result<DataReader<T>, str> needs { std.sys.Net } {
+    DomainParticipant.create_reader<T>(mut p, move topic, qos)
+}
+
+/// Encodes `value` and writes it from `writer` to every matched reader.
+pub fn DomainParticipant.write<T: TypeSupport>(mut p: DomainParticipant, writer: DataWriter<T>, value: T) -> Result<(), str> needs { std.sys.Net } {
+    let payload = match T.encode(value) {
+        .Ok(b) => b,
+        .Err(m) => return .Err("${writer.topic.type_name}: cannot encode: $m"),
+    }
+    let datagrams = match Participant.write(mut p.core, writer.guid, move payload) {
+        .Ok(d) => d,
+        .Err(m) => return .Err(m),
+    }
+    DomainParticipant.send(mut p, datagrams)
+    .Ok(())
+}
+
+/// Takes every sample of `reader`, decoded, oldest first. A sample that does not decode fails
+/// the whole take, by type and topic.
+pub fn DomainParticipant.take<T: TypeSupport>(mut p: DomainParticipant, reader: DataReader<T>) -> Result<Vec<Sample<T>>, str> {
+    let raw = match Participant.take(mut p.core, reader.guid) {
+        .Ok(s) => s,
+        .Err(m) => return .Err(m),
+    }
+    decode_all<T>(move raw, reader.topic)
+}
+
+/// Reads every sample of `reader`, decoded, leaving them in the queue.
+pub fn DomainParticipant.read<T: TypeSupport>(p: DomainParticipant, reader: DataReader<T>) -> Result<Vec<Sample<T>>, str> {
+    let raw = match Participant.read(p.core, reader.guid) {
+        .Ok(s) => s,
+        .Err(m) => return .Err(m),
+    }
+    decode_all<T>(move raw, reader.topic)
+}
+
+fn decode_all<T: TypeSupport>(move raw: Vec<RawSample>, topic: Topic<T>) -> Result<Vec<Sample<T>>, str> {
+    let out: Vec<Sample<T>> = []
+    for s in move raw {
+        if s.kind != blood_rtps.CHANGE_ALIVE {
+            return .Err("${topic.type_name}: a sample of ${topic.name} is a withdrawal (kind ${s.kind.to_u32()}), not a value")
+        }
+        let data = match T.decode(s.payload) {
+            .Ok(v) => v,
+            .Err(m) => return .Err("${topic.type_name}: cannot decode a sample of ${topic.name}: $m"),
+        }
+        out.push(Sample { data, info: SampleInfo { publication_handle: s.writer } })
+    }
+    .Ok(out)
+}
+
+/// Pumps the participant until `writer` is matched to a reader, or `timeout_ns` pass.
+pub fn DomainParticipant.wait_for_writer<T: TypeSupport>(mut p: DomainParticipant, writer: DataWriter<T>, timeout_ns: u64) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    DomainParticipant.wait_for_match(mut p, writer.guid, timeout_ns)
+}
+
+/// Pumps the participant until `reader` is matched to a writer, or `timeout_ns` pass.
+pub fn DomainParticipant.wait_for_reader<T: TypeSupport>(mut p: DomainParticipant, reader: DataReader<T>, timeout_ns: u64) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    DomainParticipant.wait_for_match(mut p, reader.guid, timeout_ns)
+}
+
+/// Deletes `writer`: announces its withdrawal to every known peer and forgets it.
+pub fn DomainParticipant.delete_writer<T: TypeSupport>(mut p: DomainParticipant, writer: DataWriter<T>) -> Result<(), str> needs { std.sys.Net } {
+    let datagrams = match Participant.remove_endpoint(mut p.core, writer.guid) {
+        .Ok(d) => d,
+        .Err(m) => return .Err(m),
+    }
+    DomainParticipant.send(mut p, datagrams)
+    .Ok(())
+}
+
+/// Deletes `reader`: announces its withdrawal to every known peer and forgets it.
+pub fn DomainParticipant.delete_reader<T: TypeSupport>(mut p: DomainParticipant, reader: DataReader<T>) -> Result<(), str> needs { std.sys.Net } {
+    let datagrams = match Participant.remove_endpoint(mut p.core, reader.guid) {
+        .Ok(d) => d,
+        .Err(m) => return .Err(m),
+    }
+    DomainParticipant.send(mut p, datagrams)
+    .Ok(())
+}

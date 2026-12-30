@@ -29,6 +29,18 @@ All notable changes to this project are documented here. The format follows
 - Tests on real loopback sockets through `poll` only (3): two participants find each other,
   match, exchange three samples and close; the index fallback when a port is taken; the
   `wait_for_match` timeout when no peer answers.
+- The typed API (`dds.blood`): `trait TypeSupport` (`type_name`, `encode`, `decode`, both
+  directions `Result<_, str>`), `cdr_error` and `or_cdr_text` for implementers; `Topic<T>`,
+  `DataWriter<T>`, `DataReader<T>`, `Sample<T>` with `SampleInfo.publication_handle`;
+  `Publisher`/`Subscriber` as grouping handles; on `DomainParticipant`: `create_publisher`,
+  `create_subscriber`, `create_writer<T>`, `create_reader<T>`, `write<T>`, `read<T>`,
+  `take<T>`, `wait_for_writer<T>`, `wait_for_reader<T>`, `delete_writer<T>`,
+  `delete_reader<T>`. A writer of one type takes no value of another (compile time); a sample
+  that does not decode fails the take by type and topic.
+- Tests of the typed API on real sockets (3): a topic names its type and a value round trips
+  through CDR; a typed writer and reader exchange decoded samples and `read` keeps what `take`
+  removes; a type that decodes nothing is reported, not handed over as bytes.
+- `blood-lint.json` declaring `blood_dds.Sample` affine.
 - Tests on the simulated network of `blood_udp` (12): discovery by unicast, lost SEDP
   announcement repaired, lost sample repaired (and not under BEST_EFFORT), late participant,
   lease expiry and re-learning, SPDP withdrawal, endpoint withdrawal, restart under a new GUID,
@@ -40,6 +52,8 @@ All notable changes to this project are documented here. The format follows
   observed in M2.
 
 ### Changed
+- The core's byte sample is `RawSample` (`writer`, `sn`, `payload`, `kind`); the name `Sample`
+  now belongs to the typed API's `Sample<T>` (`data`, `info`).
 - `blood_rtps` pin moved to 0.2.0 (`b40d3c6`): reliability as pure transitions, a late reader
   that starts after the history began (`reader_starts_from`), and samples that keep the kind of
   their change (`Sample.kind`, `on_change`, `write_change`, `STATUS_INFO` in a `DATA`).

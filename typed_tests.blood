@@ -1,0 +1,364 @@
+namespace blood_dds
+
+// The typed API on real sockets: a user type, a topic of it, a writer and a reader that only
+// take values of that type, samples that come back decoded, and what happens when they cannot.
+
+pub struct Echo {
+    pub value: i32
+    pub text: str
+}
+
+/// `Broken` encodes one `long` and refuses to decode anything.
+@derive(Copy)
+pub struct Broken {
+    pub value: i32
+}
+
+fn echo_decode(bytes: Vec<u8>) -> Result<Echo, blood_cdr.Error> {
+    try {
+        let r = blood_cdr.Reader.new(bytes)?
+        let value = r.read_i32()?
+        let text = r.read_string(64)?
+        Echo { value, text }
+    }
+}
+
+impl TypeSupport for Echo {
+    fn type_name() -> str {
+        "Echo"
+    }
+    fn encode(value: Echo) -> Result<Vec<u8>, str> {
+        let w = blood_cdr.Writer.new(.LittleEndian)
+        w.write_i32(value.value)
+        let written: Result<Vec<u8>, blood_cdr.Error> = try {
+            w.write_string(value.text, 8)?
+            w.into_vec()
+        }
+        blood_dds.or_cdr_text(move written)
+    }
+    fn decode(bytes: Vec<u8>) -> Result<Echo, str> {
+        blood_dds.or_cdr_text(move echo_decode(bytes))
+    }
+}
+
+impl TypeSupport for Broken {
+    fn type_name() -> str {
+        "Broken"
+    }
+    fn encode(value: Broken) -> Result<Vec<u8>, str> {
+        let w = blood_cdr.Writer.new(.LittleEndian)
+        w.write_i32(value.value)
+        .Ok(w.into_vec())
+    }
+    fn decode(bytes: Vec<u8>) -> Result<Broken, str> {
+        .Err("Broken decodes nothing (${bytes.len()} octets)")
+    }
+}
+
+/// RELIABLE, VOLATILE, KEEP_LAST 8, for the typed exchange.
+fn typed_qos() -> Qos {
+    Qos { reliable: true, transient_local: false, depth: 8 }
+}
+
+fn echo(n: i32) -> Echo {
+    Echo { value: n, text: "echo $n" }
+}
+
+test "a topic names its type, and a type round trips through CDR; a CDR error has a text" {
+    let topic = Topic.new<Echo>(move "rt-typed")
+    assert topic.name == "rt-typed"
+    assert topic.type_name == "Echo"
+    let bytes = match Echo.encode(echo(7)) {
+        .Ok(b) => b,
+        .Err(m) => {
+            assert m == ""
+            return
+        },
+    }
+    assert bytes.len() == 19
+    match Echo.decode(bytes) {
+        .Ok(back) => assert back.value == 7 && back.text == "echo 7",
+        .Err(m) => assert m == "",
+    }
+    // a text above the bound is refused by name
+    let long = Echo { value: 1, text: "123456789" }
+    match Echo.encode(long) {
+        .Ok(_) => assert false,
+        .Err(m) => assert m == "bound exceeded: 10 octets for a string of at most 8",
+    }
+    // octets after the value (padding to four) are ignored
+    let padded = bytes.clone()
+    padded.push_byte(0)
+    padded.push_byte(0)
+    match Echo.decode(padded) {
+        .Ok(back) => assert back.value == 7,
+        .Err(_) => assert false,
+    }
+    assert blood_dds.cdr_error(.Truncated { at: 3, needed: 2 }) == "truncated at octet 3, needed 2 more"
+}
+
+test "a typed writer and reader find each other, exchange decoded samples, and read before take" {
+    provide { std.sys.Host } {
+        let no_peers_a: Vec<blood_rtps.Locator> = []
+        let a = match DomainParticipant.open(rt_opts(0), move no_peers_a) {
+            .Ok(p) => p,
+            .Err(m) => {
+                assert m == ""
+                return
+            },
+        }
+        defer DomainParticipant.close(move a)
+        let no_peers_b: Vec<blood_rtps.Locator> = []
+        let b = match DomainParticipant.open(rt_opts(1), move no_peers_b) {
+            .Ok(p) => p,
+            .Err(m) => {
+                assert m == ""
+                return
+            },
+        }
+        defer DomainParticipant.close(move b)
+        let a_meta = a.core.metatraffic
+        let b_meta = b.core.metatraffic
+        a.core.peers.push(b_meta)
+        b.core.peers.push(a_meta)
+
+        let publisher = a.create_publisher()
+        let writer = match publisher.create_writer<Echo>(mut a, move Topic.new<Echo>(move "rt-typed"), typed_qos()) {
+            .Ok(w) => w,
+            .Err(m) => {
+                assert m == ""
+                return
+            },
+        }
+        assert writer.topic.type_name == "Echo"
+        let subscriber = b.create_subscriber()
+        let reader = match subscriber.create_reader<Echo>(mut b, move Topic.new<Echo>(move "rt-typed"), typed_qos()) {
+            .Ok(r) => r,
+            .Err(m) => {
+                assert m == ""
+                return
+            },
+        }
+        // one thread, two participants: `a` announces once, `b` answers; the answers then wait
+        // in the sockets, and each `wait_for_*` pumps only its own participant
+        announce_and_answer(mut a, mut b)
+        assert DomainParticipant.wait_for_writer(mut a, writer, 5_000_000_000)
+        assert DomainParticipant.wait_for_reader(mut b, reader, 5_000_000_000)
+
+        for n in 1..=3 {
+            match DomainParticipant.write(mut a, writer, echo((n * 11).to_i32())) {
+                .Ok(_) => (),
+                .Err(m) => {
+                    assert m == ""
+                    return
+                },
+            }
+        }
+        let got = typed_collect<Echo>(mut b, reader, 3, std.sys.Clock.now() + 5_000_000_000)
+        assert got.len() == 3
+        for i in 0..3 {
+            assert got[i].data.value == ((i + 1) * 11).to_i32()
+            assert got[i].data.text == "echo ${got[i].data.value}"
+            assert got[i].info.publication_handle == writer.guid
+        }
+        // read keeps what it shows; take empties the queue
+        for n in 4..=5 {
+            let _ = DomainParticipant.write(mut a, writer, echo((n * 11).to_i32()))
+        }
+        let once = typed_read<Echo>(mut b, reader, 2, std.sys.Clock.now() + 5_000_000_000)
+        assert once.len() == 2
+        let again = match DomainParticipant.read<Echo>(b, reader) {
+            .Ok(s) => s,
+            .Err(m) => {
+                assert m == ""
+                return
+            },
+        }
+        assert again.len() == 2
+        let taken = match DomainParticipant.take<Echo>(mut b, reader) {
+            .Ok(s) => s,
+            .Err(m) => {
+                assert m == ""
+                return
+            },
+        }
+        assert taken.len() == 2 && taken[1].data.value == 55
+        let empty = match DomainParticipant.take<Echo>(mut b, reader) {
+            .Ok(s) => s,
+            .Err(m) => {
+                assert m == ""
+                return
+            },
+        }
+        assert empty.len() == 0
+        // the participant announces the type name in SEDP
+        let i = Participant.endpoint(a.core, writer.guid)
+        assert i is .Some(_)
+        match i {
+            .Some(k) => {
+                assert a.core.endpoints[k].topic == "rt-typed"
+                assert a.core.endpoints[k].type_name == "Echo"
+            },
+            .None => (),
+        }
+        match DomainParticipant.delete_writer(mut a, writer) {
+            .Ok(_) => (),
+            .Err(m) => {
+                assert m == ""
+                return
+            },
+        }
+        match DomainParticipant.delete_reader(mut b, reader) {
+            .Ok(_) => (),
+            .Err(m) => {
+                assert m == ""
+                return
+            },
+        }
+        assert Participant.endpoint(a.core, writer.guid) is .None
+        assert Participant.endpoint(b.core, reader.guid) is .None
+    }
+}
+
+test "a sample that cannot be decoded is reported by type, not handed over as bytes" {
+    provide { std.sys.Host } {
+        let no_peers_a: Vec<blood_rtps.Locator> = []
+        let a = match DomainParticipant.open(rt_opts(2), move no_peers_a) {
+            .Ok(p) => p,
+            .Err(m) => {
+                assert m == ""
+                return
+            },
+        }
+        defer DomainParticipant.close(move a)
+        let no_peers_b: Vec<blood_rtps.Locator> = []
+        let b = match DomainParticipant.open(rt_opts(3), move no_peers_b) {
+            .Ok(p) => p,
+            .Err(m) => {
+                assert m == ""
+                return
+            },
+        }
+        defer DomainParticipant.close(move b)
+        let a_meta = a.core.metatraffic
+        let b_meta = b.core.metatraffic
+        a.core.peers.push(b_meta)
+        b.core.peers.push(a_meta)
+        let writer = match DomainParticipant.create_writer<Broken>(mut a, move Topic.new<Broken>(move "rt-broken"), typed_qos()) {
+            .Ok(w) => w,
+            .Err(m) => {
+                assert m == ""
+                return
+            },
+        }
+        let reader = match DomainParticipant.create_reader<Broken>(mut b, move Topic.new<Broken>(move "rt-broken"), typed_qos()) {
+            .Ok(r) => r,
+            .Err(m) => {
+                assert m == ""
+                return
+            },
+        }
+        announce_and_answer(mut a, mut b)
+        assert DomainParticipant.wait_for_writer(mut a, writer, 5_000_000_000)
+        assert DomainParticipant.wait_for_reader(mut b, reader, 5_000_000_000)
+        let _ = DomainParticipant.write(mut a, writer, Broken { value: 5 })
+        // pump b until the raw sample is in its queue
+        let deadline = std.sys.Clock.now() + 5_000_000_000
+        let arrived = false
+        while !arrived {
+            match Participant.read(b.core, reader.guid) {
+                .Ok(raw) => arrived = raw.len() == 1,
+                .Err(_) => (),
+            }
+            if !arrived {
+                if std.sys.Clock.now() > deadline {
+                    assert false
+                    return
+                }
+                let _ = b.poll(.Some(20_000_000))
+            }
+        }
+        match DomainParticipant.take<Broken>(mut b, reader) {
+            .Ok(_) => assert false,
+            .Err(m) => assert m == "Broken: cannot decode a sample of rt-broken: Broken decodes nothing (8 octets)",
+        }
+    }
+}
+
+/// Pumps `p` until `reader` holds `count` typed samples or the deadline passes.
+fn typed_collect<T: TypeSupport>(mut p: DomainParticipant, reader: DataReader<T>, count: u64, deadline_ns: u64) -> Vec<Sample<T>> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let got: Vec<Sample<T>> = []
+    let done = false
+    while !done {
+        match DomainParticipant.take<T>(mut p, reader) {
+            .Ok(s) => got.append_move(move s),
+            .Err(m) => {
+                assert m == ""
+                return got
+            },
+        }
+        if got.len() >= count {
+            done = true
+        } else {
+            if std.sys.Clock.now() > deadline_ns {
+                return got
+            }
+            match p.poll(.Some(20_000_000)) {
+                .Ok(_) => (),
+                .Err(m) => {
+                    assert m == ""
+                    return got
+                },
+            }
+        }
+    }
+    got
+}
+
+/// Pumps `p` until reading `reader` shows `count` samples or the deadline passes; leaves them.
+fn typed_read<T: TypeSupport>(mut p: DomainParticipant, reader: DataReader<T>, count: u64, deadline_ns: u64) -> Vec<Sample<T>> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let shown: Vec<Sample<T>> = []
+    let done = false
+    while !done {
+        match DomainParticipant.read<T>(p, reader) {
+            .Ok(s) => shown = s,
+            .Err(m) => {
+                assert m == ""
+                return shown
+            },
+        }
+        if shown.len() >= count {
+            done = true
+        } else {
+            if std.sys.Clock.now() > deadline_ns {
+                return shown
+            }
+            match p.poll(.Some(20_000_000)) {
+                .Ok(_) => (),
+                .Err(m) => {
+                    assert m == ""
+                    return shown
+                },
+            }
+        }
+    }
+    shown
+}
+
+/// One announcement from `a`, then `b` pumping long enough to answer it. With two participants
+/// on one thread this is the handshake that leaves each one's answer waiting in the other's
+/// socket, so that a `wait_for_*` — which pumps only its own participant — finds it.
+fn announce_and_answer(mut a: DomainParticipant, mut b: DomainParticipant) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    match a.poll(.Some(20_000_000)) {
+        .Ok(_) => (),
+        .Err(m) => assert m == "",
+    }
+    let rounds: u64 = 0
+    while rounds < 5 {
+        match b.poll(.Some(20_000_000)) {
+            .Ok(_) => (),
+            .Err(m) => assert m == "",
+        }
+        rounds += 1
+    }
+}
