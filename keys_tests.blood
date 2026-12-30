@@ -1,0 +1,469 @@
+// Keys and instances through the participant, between two simulated hosts (the harness is in
+// sim_tests.blood): a keyed writer and a keyed reader match, a write carries the KeyHash of its
+// instance, a dispose and an unregister reach the reader as the key alone, and the reader keeps
+// the state of each instance (DDS 1.4 §§ 2.2.2.4.2.5–2.2.2.4.2.13, 2.2.2.5.1; RTPS 2.5 § 8.7.4).
+
+/// The key of the test type: the `long` the sample carries (octet 4 of the CDR_LE payload), as
+/// the key holder the KeyHash takes — big-endian, no encapsulation.
+fn ty_key_of(b: Vec<u8>) -> Result<Vec<u8>, str> {
+    if b.len() < 8 {
+        return .Err("shorter than a value")
+    }
+    .Ok([0u8, 0, 0, b[4]].to_vec())
+}
+
+/// The key holder of a key-only payload: the CDR_BE encapsulation, then the `long`.
+fn ty_from_key(b: Vec<u8>) -> Result<Vec<u8>, str> {
+    if b.len() < 8 {
+        return .Err("shorter than a key")
+    }
+    .Ok(b.view_range(4, 8).to_vec())
+}
+
+fn ty_codec() -> blood_dds.KeyCodec {
+    blood_dds.KeyCodec { key_of: ty_key_of, from_key: ty_from_key }
+}
+
+/// RELIABLE, VOLATILE, depth 2.
+fn deep2() -> blood_dds.Qos {
+    blood_dds.Qos { reliable: true, transient_local: false, depth: 2 }
+}
+
+/// The key holder of instance `n`.
+fn ty_key(n: u8) -> Vec<u8> {
+    [0u8, 0, 0, n].to_vec()
+}
+
+/// The KeyHash of instance `n`: the four octets of the key, then zeros (§ 9.6.4.8, step 5.1).
+fn ty_hash(n: u8) -> [u8; 16] {
+    let h: [u8; 16] = [0; 16]
+    h[3] = n
+    h
+}
+
+fn hash_is(h: Option<[u8; 16]>, n: u8) -> bool {
+    match h {
+        .Some(a) => blood_dds.same_hash(a, ty_hash(n)),
+        .None => false,
+    }
+}
+
+/// Host A with a keyed writer and host B with a keyed reader of "T"/"Ty", each told where to
+/// send its announcement. Nothing is sent yet.
+fn keyed_lab(qos: blood_dds.Qos) -> Lab {
+    let net = blood_udp.Network.new(start_ns())
+    let a = ok_p(move blood_dds.Participant.new(host(1, 0)))
+    let b = ok_p(move blood_dds.Participant.new(host(2, 1)))
+    let _ea = net.open()
+    let _eb = net.open()
+    a.peers = [b.metatraffic]
+    b.peers = [a.metatraffic]
+    let wr = a.add_keyed_writer("T", "Ty", qos)
+    let (w, _) = ok_pair(move wr)
+    let rd = b.add_keyed_reader("T", "Ty", qos, ty_codec())
+    let (r, _) = ok_pair(move rd)
+    Lab { net, a, b, w, r, others: [] }
+}
+
+fn keyed_discovered(qos: blood_dds.Qos) -> Lab {
+    let l = keyed_lab(qos)
+    send_all(mut l.net, 1, l.a.on_timer(start_ns()))
+    pump(mut l)
+    tick(mut l)
+    l
+}
+
+/// A writes instance `n` with the value `v`.
+fn a_write_keyed(mut l: Lab, n: u8, v: u8) -> Vec<blood_dds.Datagram> {
+    let r = l.a.write_keyed(l.w, sample(v), ty_hash(n), ty_key(n))
+    ok_sends(move r)
+}
+
+/// The reader's instances, as (state, disposed_generation_count, no_writers_generation_count, writers).
+fn instances_of(l: Lab) -> Vec<(u8, u64, u64, u64)> {
+    let out: Vec<(u8, u64, u64, u64)> = []
+    match blood_dds.Participant.endpoint(l.b, l.r) {
+        .Some(i) => {
+            for inst in l.b.endpoints[i].instances {
+                out.push((blood_dds.Instance.state(inst), inst.disposed_generation_count, inst.no_writers_generation_count, inst.writers.len()))
+            }
+        },
+        .None => assert false,
+    }
+    out
+}
+
+fn decode_message(bytes: Vec<u8>) -> blood_rtps.Message fails { blood_rtps.Error } {
+    let stats = blood_rtps.ParseStats.new()
+    let m = blood_rtps.decode(bytes, mut stats)?
+    assert stats.malformed == 0 && stats.invalid_submessages == 0
+    m
+}
+
+test "a keyed writer announces itself with the WITH_KEY kind, matches a keyed reader of its topic and no keyless one; a keyless writer matches no keyed reader" {
+    let l = keyed_discovered(blood_dds.Qos.reliable())
+    assert l.w.entity_id.kind == blood_rtps.USER_WRITER_WITH_KEY && l.r.entity_id.kind == blood_rtps.USER_READER_WITH_KEY
+    assert blood_dds.Participant.matched(l.a, l.w) == 1 && blood_dds.Participant.matched(l.b, l.r) == 1
+    // A keyless reader of the same topic and type is announced to A and does not match.
+    let plain = l.b.add_reader("T", "Ty", blood_dds.Qos.reliable())
+    let (r2, out) = ok_pair(move plain)
+    send_all(mut l.net, 2, out)
+    pump(mut l)
+    assert blood_dds.Participant.matched(l.a, l.w) == 1 && blood_dds.Participant.matched(l.b, r2) == 0
+    // A keyless writer of the same topic and type does not match the keyed reader.
+    let plain_w = l.a.add_writer("T", "Ty", blood_dds.Qos.reliable())
+    let (w2, out2) = ok_pair(move plain_w)
+    send_all(mut l.net, 1, out2)
+    pump(mut l)
+    // ...but matches B's keyless reader, as the keyed pair keeps to itself.
+    assert blood_dds.Participant.matched(l.a, w2) == 1 && blood_dds.Participant.matched(l.b, r2) == 1
+    assert blood_dds.Participant.matched(l.b, l.r) == 1 && blood_dds.Participant.matched(l.a, l.w) == 1
+    // What A heard of B's reader says WITH_KEY too.
+    assert l.a.remote_endpoints[0].data.guid.entity_id.is_keyed()
+}
+
+test "a write carries the KeyHash of its instance: the DATA has PID_KEY_HASH, and the reader keeps the depth per instance" {
+    let l = keyed_discovered(blood_dds.Qos.reliable())
+    let out = a_write_keyed(mut l, 7, 1)
+    assert out.len() == 1
+    let m = decode_message(out[0].bytes)?
+    match m.submessages[1] {
+        .Data { inline_qos, payload_is_key, .. } => {
+            assert inline_qos.len() == 1 && inline_qos[0].id == blood_rtps.PID_KEY_HASH && !payload_is_key
+            assert blood_dds.same_hash(blood_dds.inline_hash(inline_qos) ?? [9u8; 16], ty_hash(7))
+        },
+        _ => assert false,
+    }
+    send_all(mut l.net, 1, out)
+    pump(mut l)
+    // A second write of instance 7 and one of instance 8: with depth 1, the queue keeps the
+    // newest of each instance — two samples, where a keyless reader would keep one.
+    send_all(mut l.net, 1, a_write_keyed(mut l, 7, 2))
+    send_all(mut l.net, 1, a_write_keyed(mut l, 8, 3))
+    pump(mut l)
+    let got = b_take(mut l)
+    assert got.len() == 2
+    assert hash_is(got[0].key_hash, 7) && is_sample(got[0].payload, 2)
+    assert hash_is(got[1].key_hash, 8) && is_sample(got[1].payload, 3)
+    assert got[0].instance_state == blood_dds.INSTANCE_ALIVE && got[1].instance_state == blood_dds.INSTANCE_ALIVE
+    assert got[0].view_new && got[1].view_new
+    assert got[0].instance != got[1].instance
+    // Both instances are known to the reader, alive, written by one writer.
+    let inst = instances_of(l)
+    assert inst.len() == 2 && inst[0] == (blood_dds.INSTANCE_ALIVE, 0, 0, 1) && inst[1] == (blood_dds.INSTANCE_ALIVE, 0, 0, 1)
+}
+
+test "a dispose travels as the key alone: K flag, PID_KEY_HASH and STATUS_INFO in the inline QoS; the reader's instance is NOT_ALIVE_DISPOSED and the sample carries no data" {
+    let l = keyed_discovered(deep2())
+    send_all(mut l.net, 1, a_write_keyed(mut l, 7, 1))
+    pump(mut l)
+    let disposed = l.a.dispose(l.w, ty_hash(7), ty_key(7))
+    let out = ok_sends(move disposed)
+    assert out.len() == 1
+    let m = decode_message(out[0].bytes)?
+    match m.submessages[1] {
+        .Data { inline_qos, payload_is_key, payload: .Some(pl), .. } => {
+            assert payload_is_key
+            assert inline_qos.len() == 2
+            assert inline_qos[0].id == blood_rtps.PID_KEY_HASH && blood_dds.same_hash(blood_dds.inline_hash(inline_qos) ?? [9u8; 16], ty_hash(7))
+            assert inline_qos[1].id == blood_rtps.PID_STATUS_INFO && inline_qos[1].value[0] == blood_rtps.CHANGE_DISPOSE
+            // The payload is the CDR_BE encapsulation and the key holder.
+            assert pl.len() == 8 && std.bytes.eq(pl.bytes.to_vec(), [0u8, 0, 0, 0, 0, 0, 0, 7].to_vec())
+        },
+        _ => assert false,
+    }
+    send_all(mut l.net, 1, out)
+    pump(mut l)
+    // The value written before is still there, then the dispose.
+    let got = b_take(mut l)
+    assert got.len() == 2
+    assert got[0].kind == blood_rtps.CHANGE_ALIVE && got[1].kind == blood_rtps.CHANGE_DISPOSE
+    assert hash_is(got[1].key_hash, 7)
+    // The state of the instance at the collection: disposed, for both samples of it.
+    assert got[0].instance_state == blood_dds.INSTANCE_NOT_ALIVE_DISPOSED && got[1].instance_state == blood_dds.INSTANCE_NOT_ALIVE_DISPOSED
+    let inst = instances_of(l)
+    assert inst.len() == 1 && inst[0] == (blood_dds.INSTANCE_NOT_ALIVE_DISPOSED, 0, 0, 1)
+}
+
+test "an instance is reborn by a write after a dispose — the disposed generation count grows and the instance is NEW again — and an unregister of a live instance disposes it (§ 2.2.3.21)" {
+    let deep = deep2()
+    let l = keyed_discovered(deep)
+    send_all(mut l.net, 1, a_write_keyed(mut l, 7, 1))
+    send_all(mut l.net, 1, ok_sends(move l.a.dispose(l.w, ty_hash(7), ty_key(7))))
+    pump(mut l)
+    let first = b_take(mut l)
+    assert first.len() == 2
+    assert first[0].instance_state == blood_dds.INSTANCE_NOT_ALIVE_DISPOSED && first[0].view_new
+    // Reborn by a write: ALIVE again, the disposed generation is 1, and the instance is NEW.
+    send_all(mut l.net, 1, a_write_keyed(mut l, 7, 2))
+    pump(mut l)
+    let second = b_take(mut l)
+    assert second.len() == 1
+    assert second[0].instance_state == blood_dds.INSTANCE_ALIVE && second[0].disposed_generation_count == 1 && second[0].no_writers_generation_count == 0
+    assert second[0].view_new
+    // The instance is alive: the unregister disposes it as well.
+    let unreg = l.a.unregister(l.w, ty_hash(7), ty_key(7))
+    let out = ok_sends(move unreg)
+    let m = decode_message(out[0].bytes)?
+    match m.submessages[1] {
+        .Data { inline_qos, payload_is_key, .. } => {
+            assert payload_is_key && inline_qos[1].value[0] == (blood_rtps.CHANGE_DISPOSE | blood_rtps.CHANGE_UNREGISTER)
+        },
+        _ => assert false,
+    }
+    send_all(mut l.net, 1, out)
+    pump(mut l)
+    let third = b_take(mut l)
+    assert third.len() == 1
+    assert third[0].kind == (blood_rtps.CHANGE_DISPOSE | blood_rtps.CHANGE_UNREGISTER)
+    assert third[0].instance_state == blood_dds.INSTANCE_NOT_ALIVE_DISPOSED
+    assert !third[0].view_new
+    // The registration ended: the writer has no key holder for the instance any more.
+    assert blood_dds.Participant.get_key_value(l.a, l.w, ty_hash(7)) is .None
+    // Unregistering an instance that was disposed sends the unregister flag alone.
+    let l2 = keyed_discovered(deep)
+    send_all(mut l2.net, 1, a_write_keyed(mut l2, 7, 1))
+    send_all(mut l2.net, 1, ok_sends(move l2.a.dispose(l2.w, ty_hash(7), ty_key(7))))
+    pump(mut l2)
+    let plain = l2.a.unregister(l2.w, ty_hash(7), ty_key(7))
+    let out2 = ok_sends(move plain)
+    let m2 = decode_message(out2[0].bytes)?
+    match m2.submessages[1] {
+        .Data { inline_qos, .. } => assert inline_qos[1].value[0] == blood_rtps.CHANGE_UNREGISTER,
+        _ => assert false,
+    }
+}
+
+test "a plain unregister from the wire leaves the instance NOT_ALIVE_NO_WRITERS; a write after it is reborn and grows the no-writers count" {
+    let l = keyed_discovered(blood_dds.Qos.reliable())
+    // What the wire says, with no writer of ours in the way: an unregister of instance 7 by
+    // key alone and no key hash (sn 1), then a value of instance 7 (sn 2).
+    let one = blood_rtps.Message.new(blood_rtps.MessageHeader { version: blood_rtps.PROTOCOL_VERSION, vendor_id: blood_rtps.VENDORID_UNKNOWN, guid_prefix: l.a.config.prefix })
+    one.push(blood_rtps.Submessage.InfoDestination { guid_prefix: l.b.config.prefix })
+    let flags: Vec<u8> = [blood_rtps.CHANGE_UNREGISTER, 0, 0, 0]
+    let qos: Vec<blood_rtps.Parameter> = [blood_rtps.Parameter { id: blood_rtps.PID_STATUS_INFO, value: flags }]
+    one.push(blood_rtps.Submessage.Data {
+        reader_id: blood_rtps.ENTITYID_UNKNOWN,
+        writer_id: l.w.entity_id,
+        writer_sn: blood_rtps.SequenceNumber.from_u64(1),
+        inline_qos: qos,
+        payload: blood_rtps.SerializedPayload.new(blood_dds.key_payload(ty_key(7))),
+        payload_is_key: true,
+    })
+    let two = blood_rtps.Message.new(blood_rtps.MessageHeader { version: blood_rtps.PROTOCOL_VERSION, vendor_id: blood_rtps.VENDORID_UNKNOWN, guid_prefix: l.a.config.prefix })
+    two.push(blood_rtps.Submessage.InfoDestination { guid_prefix: l.b.config.prefix })
+    two.push(blood_rtps.Submessage.Data {
+        reader_id: blood_rtps.ENTITYID_UNKNOWN,
+        writer_id: l.w.entity_id,
+        writer_sn: blood_rtps.SequenceNumber.from_u64(2),
+        inline_qos: [],
+        payload: blood_rtps.SerializedPayload.new(sample(7)),
+        payload_is_key: false,
+    })
+    send_all(mut l.net, 1, [blood_dds.Datagram { to: l.b.default_unicast, bytes: blood_rtps.encode(one, .LittleEndian)? }])
+    pump(mut l)
+    // Taken at once: the unregister stands alone, the instance has no writers, and once its
+    // only sample is taken it is reclaimed (§ 2.2.2.5.1.8).
+    let got = b_take(mut l)
+    assert got.len() == 1 && got[0].instance_state == blood_dds.INSTANCE_NOT_ALIVE_NO_WRITERS
+    assert hash_is(got[0].key_hash, 7)
+    assert instances_of(l).len() == 0
+    // The same two changes with nobody taking in between (depth 2): the state is the one at
+    // the collection — ALIVE for both — and the counts are the ones at each arrival.
+    let deep = deep2()
+    let l2 = keyed_discovered(deep)
+    let one2 = blood_rtps.Message.new(blood_rtps.MessageHeader { version: blood_rtps.PROTOCOL_VERSION, vendor_id: blood_rtps.VENDORID_UNKNOWN, guid_prefix: l2.a.config.prefix })
+    one2.push(blood_rtps.Submessage.InfoDestination { guid_prefix: l2.b.config.prefix })
+    let flags2: Vec<u8> = [blood_rtps.CHANGE_UNREGISTER, 0, 0, 0]
+    let qos2: Vec<blood_rtps.Parameter> = [blood_rtps.Parameter { id: blood_rtps.PID_STATUS_INFO, value: flags2 }]
+    one2.push(blood_rtps.Submessage.Data {
+        reader_id: blood_rtps.ENTITYID_UNKNOWN,
+        writer_id: l2.w.entity_id,
+        writer_sn: blood_rtps.SequenceNumber.from_u64(1),
+        inline_qos: qos2,
+        payload: blood_rtps.SerializedPayload.new(blood_dds.key_payload(ty_key(7))),
+        payload_is_key: true,
+    })
+    let two2 = blood_rtps.Message.new(blood_rtps.MessageHeader { version: blood_rtps.PROTOCOL_VERSION, vendor_id: blood_rtps.VENDORID_UNKNOWN, guid_prefix: l2.a.config.prefix })
+    two2.push(blood_rtps.Submessage.InfoDestination { guid_prefix: l2.b.config.prefix })
+    two2.push(blood_rtps.Submessage.Data {
+        reader_id: blood_rtps.ENTITYID_UNKNOWN,
+        writer_id: l2.w.entity_id,
+        writer_sn: blood_rtps.SequenceNumber.from_u64(2),
+        inline_qos: [],
+        payload: blood_rtps.SerializedPayload.new(sample(7)),
+        payload_is_key: false,
+    })
+    send_all(mut l2.net, 1, [blood_dds.Datagram { to: l2.b.default_unicast, bytes: blood_rtps.encode(one2, .LittleEndian)? }])
+    pump(mut l2)
+    send_all(mut l2.net, 1, [blood_dds.Datagram { to: l2.b.default_unicast, bytes: blood_rtps.encode(two2, .LittleEndian)? }])
+    pump(mut l2)
+    let both = b_take(mut l2)
+    assert both.len() == 2
+    assert both[0].instance_state == blood_dds.INSTANCE_ALIVE && both[1].instance_state == blood_dds.INSTANCE_ALIVE
+    assert both[0].no_writers_generation_count == 0 && both[1].no_writers_generation_count == 1
+    assert both[0].disposed_generation_count == 0 && both[1].view_new
+    let inst2 = instances_of(l2)
+    assert inst2.len() == 1 && inst2[0] == (blood_dds.INSTANCE_ALIVE, 0, 1, 1)
+}
+
+test "a reader that gets no PID_KEY_HASH computes the KeyHash from the data, and from a key-only payload" {
+    let l = keyed_discovered(blood_dds.Qos.reliable())
+    // A DATA from a writer that sends no key hash: the reader reads the key from the value.
+    let m = blood_rtps.Message.new(blood_rtps.MessageHeader { version: blood_rtps.PROTOCOL_VERSION, vendor_id: blood_rtps.VENDORID_UNKNOWN, guid_prefix: l.a.config.prefix })
+    m.push(blood_rtps.Submessage.InfoDestination { guid_prefix: l.b.config.prefix })
+    m.push(blood_rtps.Submessage.Data {
+        reader_id: blood_rtps.ENTITYID_UNKNOWN,
+        writer_id: l.w.entity_id,
+        writer_sn: blood_rtps.SequenceNumber.from_u64(1),
+        inline_qos: [],
+        payload: blood_rtps.SerializedPayload.new(sample(5)),
+        payload_is_key: false,
+    })
+    send_all(mut l.net, 1, [blood_dds.Datagram { to: l.b.default_unicast, bytes: blood_rtps.encode(m, .LittleEndian)? }])
+    pump(mut l)
+    // A key-only DATA with the dispose flag and no key hash.
+    let flags: Vec<u8> = [blood_rtps.CHANGE_DISPOSE, 0, 0, 0]
+    let qos: Vec<blood_rtps.Parameter> = [blood_rtps.Parameter { id: blood_rtps.PID_STATUS_INFO, value: flags }]
+    let key_bytes: Vec<u8> = []
+    key_bytes.push_bytes(blood_dds.KEY_ENCAPSULATION)
+    key_bytes.push_bytes(ty_key(6))
+    let d = blood_rtps.Message.new(blood_rtps.MessageHeader { version: blood_rtps.PROTOCOL_VERSION, vendor_id: blood_rtps.VENDORID_UNKNOWN, guid_prefix: l.a.config.prefix })
+    d.push(blood_rtps.Submessage.InfoDestination { guid_prefix: l.b.config.prefix })
+    d.push(blood_rtps.Submessage.Data {
+        reader_id: blood_rtps.ENTITYID_UNKNOWN,
+        writer_id: l.w.entity_id,
+        writer_sn: blood_rtps.SequenceNumber.from_u64(2),
+        inline_qos: qos,
+        payload: blood_rtps.SerializedPayload.new(key_bytes),
+        payload_is_key: true,
+    })
+    send_all(mut l.net, 1, [blood_dds.Datagram { to: l.b.default_unicast, bytes: blood_rtps.encode(d, .LittleEndian)? }])
+    pump(mut l)
+    let got = b_take(mut l)
+    assert got.len() == 2
+    assert hash_is(got[0].key_hash, 5) && got[0].kind == blood_rtps.CHANGE_ALIVE
+    assert hash_is(got[1].key_hash, 6) && got[1].kind == blood_rtps.CHANGE_DISPOSE
+    assert got[0].instance_state == blood_dds.INSTANCE_ALIVE && got[1].instance_state == blood_dds.INSTANCE_NOT_ALIVE_DISPOSED
+    // The value's instance still has its writer; the disposed one, never written, is reclaimed.
+    let inst = instances_of(l)
+    assert inst.len() == 1 && inst[0] == (blood_dds.INSTANCE_ALIVE, 0, 0, 1)
+}
+
+test "a writer deleted unregisters every instance it wrote, disposing of the live ones, before its SEDP withdrawal" {
+    let l = keyed_discovered(deep2())
+    send_all(mut l.net, 1, a_write_keyed(mut l, 7, 1))
+    send_all(mut l.net, 1, a_write_keyed(mut l, 8, 2))
+    pump(mut l)
+    // The writer is deleted: it unregisters both instances (D|U) and announces its withdrawal.
+    let removed = l.a.remove_endpoint(l.w)
+    let out = ok_sends(move removed)
+    send_all(mut l.net, 1, out)
+    pump(mut l)
+    let got = b_take(mut l)
+    // Two values, then two withdrawals of the key alone.
+    assert got.len() == 4
+    assert got[0].kind == blood_rtps.CHANGE_ALIVE && got[1].kind == blood_rtps.CHANGE_ALIVE
+    assert got[2].kind == (blood_rtps.CHANGE_DISPOSE | blood_rtps.CHANGE_UNREGISTER) && got[3].kind == (blood_rtps.CHANGE_DISPOSE | blood_rtps.CHANGE_UNREGISTER)
+    assert hash_is(got[2].key_hash, 7) && hash_is(got[3].key_hash, 8)
+    assert got[2].instance_state == blood_dds.INSTANCE_NOT_ALIVE_DISPOSED && got[3].instance_state == blood_dds.INSTANCE_NOT_ALIVE_DISPOSED
+    // Taken, with no writer left: both instances are reclaimed.
+    assert instances_of(l).len() == 0
+    assert blood_dds.Participant.matched(l.b, l.r) == 0
+}
+
+test "a writer withdrawn through SEDP without an unregister leaves the reader's instances without writers: NOT_ALIVE_NO_WRITERS" {
+    let l = keyed_discovered(blood_dds.Qos.reliable())
+    send_all(mut l.net, 1, a_write_keyed(mut l, 7, 1))
+    pump(mut l)
+    let _ = b_take(mut l)
+    // The withdrawal as a peer that died without unregistering announces it: the endpoint's
+    // SEDP data with STATUS_INFO, in order after its announcement.
+    let payload = blood_dds.endpoint_payload(l.w, "T", "Ty", blood_dds.Qos.reliable(), l.a.default_unicast)?
+    let (sn, actions) = l.a.sedp_writers[blood_dds.SEDP_PUBLICATIONS].write_change(payload, blood_rtps.CHANGE_DISPOSE)
+    assert sn == 2
+    let pendings: Vec<blood_dds.Pending> = Vec.new<blood_dds.Pending>()
+    blood_dds.queue_to_each(mut pendings, actions, [l.b.metatraffic], l.a.sedp_writers[blood_dds.SEDP_PUBLICATIONS])
+    let out = blood_dds.emit(l.a, pendings)
+    send_all(mut l.net, 1, out)
+    pump(mut l)
+    assert blood_dds.Participant.matched(l.b, l.r) == 0
+    let inst = instances_of(l)
+    assert inst.len() == 1 && inst[0] == (blood_dds.INSTANCE_NOT_ALIVE_NO_WRITERS, 0, 0, 0)
+}
+
+test "read marks the samples READ and the instances NOT_NEW; take empties the queue and reclaims a dead instance" {
+    let l = keyed_discovered(blood_dds.Qos.reliable())
+    send_all(mut l.net, 1, a_write_keyed(mut l, 7, 1))
+    pump(mut l)
+    let shown = ok_samples(move l.b.read(l.r))
+    assert shown.len() == 1 && shown[0].read && shown[0].view_new
+    // Read again: the sample is READ and the instance no longer NEW.
+    let again = ok_samples(move l.b.read(l.r))
+    assert again.len() == 1 && again[0].read && !again[0].view_new
+    // The instance is disposed: with depth 1 the dispose takes the value's place in the queue.
+    send_all(mut l.net, 1, ok_sends(move l.a.dispose(l.w, ty_hash(7), ty_key(7))))
+    pump(mut l)
+    let taken = b_take(mut l)
+    assert taken.len() == 1 && !taken[0].read && taken[0].instance_state == blood_dds.INSTANCE_NOT_ALIVE_DISPOSED
+    // The writer is still matched: the instance stays.
+    assert instances_of(l).len() == 1
+    // The writer unregisters too: no writers, no samples — the instance goes.
+    send_all(mut l.net, 1, ok_sends(move l.a.unregister(l.w, ty_hash(7), ty_key(7))))
+    pump(mut l)
+    let last = b_take(mut l)
+    assert last.len() == 1
+    assert instances_of(l).len() == 0
+}
+
+test "key_hash_of: a key of at most sixteen octets is itself completed with zeros; a longer one is its MD5" {
+    let short = blood_dds.key_hash_of([1u8, 2, 3].to_vec())
+    assert short[0] == 1 && short[1] == 2 && short[2] == 3 && short[3] == 0 && short[15] == 0
+    let sixteen: Vec<u8> = []
+    let i: u64 = 0
+    while i < 16 {
+        sixteen.push((i + 1).to_u8())
+        i += 1
+    }
+    let exact = blood_dds.key_hash_of(sixteen)
+    assert exact[0] == 1 && exact[15] == 16
+    // Twenty octets: the MD5 of "abcdefghijklmnopqrst", as an independent tool computes it
+    // (Python's hashlib).
+    let twenty: Vec<u8> = []
+    let d: u64 = 0
+    while d < 20 {
+        twenty.push((0x61 + d).to_u8())
+        d += 1
+    }
+    let known = blood_dds.key_hash_of(twenty)
+    assert known[0] == 0x6a && known[1] == 0xa8 && known[2] == 0xde && known[3] == 0x45
+    assert known[8] == 0x5f && known[15] == 0x0b
+}
+
+test "register_instance is local and idempotent; get_key_value returns the key holder; a wrong endpoint is refused by name" {
+    let l = keyed_lab(blood_dds.Qos.reliable())
+    let r1 = l.a.register_instance(l.w, ty_hash(7), ty_key(7))
+    let r2 = l.a.register_instance(l.w, ty_hash(7), ty_key(7))
+    assert r1 is .Ok(_) && r2 is .Ok(_)
+    let key = blood_dds.Participant.get_key_value(l.a, l.w, ty_hash(7))
+    let k = key ?? Vec.new<u8>()
+    assert std.bytes.eq(k, ty_key(7))
+    assert blood_dds.Participant.get_key_value(l.a, l.w, ty_hash(8)) is .None
+    // A reader is not a writer, an unknown GUID is no endpoint, and a keyless writer has no key.
+    let rd = l.a.add_reader("U", "Ty", blood_dds.Qos.reliable())
+    let (reader, _) = ok_pair(move rd)
+    match l.a.write_keyed(reader, sample(1), ty_hash(7), ty_key(7)) {
+        .Err(m) => assert m == "the endpoint is not a writer",
+        .Ok(_) => assert false,
+    }
+    match l.a.write_keyed(l.r, sample(1), ty_hash(7), ty_key(7)) {
+        .Err(m) => assert m == "no endpoint with this GUID",
+        .Ok(_) => assert false,
+    }
+    let plain = l.a.add_writer("U", "Ty", blood_dds.Qos.reliable())
+    let (w2, _) = ok_pair(move plain)
+    match l.a.dispose(w2, ty_hash(7), ty_key(7)) {
+        .Err(m) => assert m == "the writer's type has no key",
+        .Ok(_) => assert false,
+    }
+}

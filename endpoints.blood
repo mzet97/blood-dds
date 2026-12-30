@@ -13,15 +13,6 @@ pub fn Participant.endpoint(p: Participant, guid: blood_rtps.Guid) -> Option<u64
     .None
 }
 
-/// The next EntityId of a user endpoint: key (0, 0, index) with the kind of a keyless writer
-/// or reader (Table 9.1). Indexes start at 1.
-fn next_entity_id(mut p: Participant, writer: bool) -> blood_rtps.EntityId {
-    let kind = if writer { blood_rtps.USER_WRITER_NO_KEY } else { blood_rtps.USER_READER_NO_KEY }
-    let id = blood_rtps.EntityId.user(p.next_entity, kind)
-    p.next_entity += 1
-    id
-}
-
 /// Where the built-in endpoints of a remote participant receive: the metatraffic locators it
 /// announced (Table 8.78).
 fn metatraffic_of(p: Participant, prefix: blood_rtps.GuidPrefix) -> Vec<blood_rtps.Locator> {
@@ -62,15 +53,48 @@ fn user_locator_of(p: Participant, g: blood_rtps.Guid) -> Option<blood_rtps.Loca
     .None
 }
 
+/// What a user endpoint is: a writer or a reader, of a type with a key or without one (Table
+/// 9.1), and — for a reader with a key — how it reads the key of a sample.
+@derive(Copy)
+pub enum EndpointKind {
+    Writer { keyed: bool }
+    Reader { keyed: bool, key: Option<KeyCodec> }
+}
+
+/// The EntityId kind of an endpoint of this kind.
+fn entity_kind(k: EndpointKind) -> u8 {
+    match k {
+        .Writer { keyed } => if keyed { blood_rtps.USER_WRITER_WITH_KEY } else { blood_rtps.USER_WRITER_NO_KEY },
+        .Reader { keyed, .. } => if keyed { blood_rtps.USER_READER_WITH_KEY } else { blood_rtps.USER_READER_NO_KEY },
+    }
+}
+
+/// The next EntityId of a user endpoint: key (0, 0, index) with the kind of the endpoint (Table
+/// 9.1). Indexes start at 1.
+fn next_entity_id(mut p: Participant, k: EndpointKind) -> blood_rtps.EntityId {
+    let id = blood_rtps.EntityId.user(p.next_entity, entity_kind(k))
+    p.next_entity += 1
+    id
+}
+
 /// Creates a user endpoint. Its announcement goes into the SEDP writer's history, where it
 /// stays for participants that appear later, and to every participant already known; then it
 /// is matched with the remote endpoints already known. Returns the new endpoint's index and
 /// what there is to send.
-fn add_endpoint(mut p: Participant, writer: bool, move topic: str, move type_name: str, qos: Qos) -> Result<(u64, Vec<Pending>), str> {
-    let guid = blood_rtps.Guid { prefix: p.config.prefix, entity_id: next_entity_id(mut p, writer) }
+fn add_endpoint(mut p: Participant, k: EndpointKind, move topic: str, move type_name: str, qos: Qos) -> Result<(u64, Vec<Pending>), str> {
+    let guid = blood_rtps.Guid { prefix: p.config.prefix, entity_id: next_entity_id(mut p, k) }
     let payload = match endpoint_payload(guid, topic, type_name, qos, p.default_unicast) {
         .Ok(b) => b,
         .Err(e) => return .Err("$e"),
+    }
+    let writer = k is .Writer { .. }
+    let keyed = match k {
+        .Writer { keyed } => keyed,
+        .Reader { keyed, .. } => keyed,
+    }
+    let key = match k {
+        .Writer { .. } => Option<KeyCodec>.None,
+        .Reader { key, .. } => key,
     }
     let stream = sedp_stream(writer)
     let (sn, actions) = p.sedp_writers[stream].write(payload)
@@ -89,6 +113,10 @@ fn add_endpoint(mut p: Participant, writer: bool, move topic: str, move type_nam
         matches: Vec.new<blood_rtps.Guid>(),
         readers: Vec.new<ReaderState>(),
         queue: Vec.new<RawSample>(),
+        keyed,
+        key,
+        instances: Vec.new<Instance>(),
+        registered: Vec.new<RegisteredInstance>(),
     })
     let i = p.endpoints.len() - 1
     let pendings: Vec<Pending> = Vec.new<Pending>()
@@ -97,10 +125,9 @@ fn add_endpoint(mut p: Participant, writer: bool, move topic: str, move type_nam
     .Ok((i, pendings))
 }
 
-/// Creates a writer of `topic`, of type `type_name`, with `qos`, and announces it. Returns its
-/// GUID and the datagrams to send.
-pub fn Participant.add_writer(mut p: Participant, move topic: str, move type_name: str, qos: Qos) -> Result<(blood_rtps.Guid, Vec<Datagram>), str> {
-    let (i, pendings) = match add_endpoint(mut p, true, move topic, move type_name, qos) {
+/// Announces the new endpoint of kind `k` and returns its GUID with the datagrams to send.
+fn create_endpoint(mut p: Participant, k: EndpointKind, move topic: str, move type_name: str, qos: Qos) -> Result<(blood_rtps.Guid, Vec<Datagram>), str> {
+    let (i, pendings) = match add_endpoint(mut p, k, move topic, move type_name, qos) {
         .Ok(r) => r,
         .Err(msg) => return .Err(msg),
     }
@@ -109,16 +136,31 @@ pub fn Participant.add_writer(mut p: Participant, move topic: str, move type_nam
     .Ok((p.endpoints[i].guid, out))
 }
 
+/// Creates a writer of `topic`, of type `type_name`, with `qos`, and announces it. Returns its
+/// GUID and the datagrams to send.
+pub fn Participant.add_writer(mut p: Participant, move topic: str, move type_name: str, qos: Qos) -> Result<(blood_rtps.Guid, Vec<Datagram>), str> {
+    create_endpoint(mut p, EndpointKind.Writer { keyed: false }, move topic, move type_name, qos)
+}
+
 /// Creates a reader of `topic`, of type `type_name`, with `qos`, and announces it. Returns
 /// its GUID and the datagrams to send.
 pub fn Participant.add_reader(mut p: Participant, move topic: str, move type_name: str, qos: Qos) -> Result<(blood_rtps.Guid, Vec<Datagram>), str> {
-    let (i, pendings) = match add_endpoint(mut p, false, move topic, move type_name, qos) {
-        .Ok(r) => r,
-        .Err(msg) => return .Err(msg),
-    }
-    let out = emit(p, pendings)
-    p.stats.sedp_sent += out.len()
-    .Ok((p.endpoints[i].guid, out))
+    create_endpoint(mut p, EndpointKind.Reader { keyed: false, key: .None }, move topic, move type_name, qos)
+}
+
+/// Creates a writer of a type with a key: announced with the WITH_KEY kind, so that it matches
+/// the keyed readers of the topic alone. Its instances are registered as it writes, or with
+/// `Participant.register_instance`, and withdrawn with `Participant.dispose` and
+/// `Participant.unregister`. Returns its GUID and the datagrams to send.
+pub fn Participant.add_keyed_writer(mut p: Participant, move topic: str, move type_name: str, qos: Qos) -> Result<(blood_rtps.Guid, Vec<Datagram>), str> {
+    create_endpoint(mut p, EndpointKind.Writer { keyed: true }, move topic, move type_name, qos)
+}
+
+/// Creates a reader of a type with a key: announced with the WITH_KEY kind, and reading the key
+/// of a sample with `key` — a sample that arrives without PID_KEY_HASH gets the KeyHash of the
+/// key the codec reads (§ 8.7.10). Returns its GUID and the datagrams to send.
+pub fn Participant.add_keyed_reader(mut p: Participant, move topic: str, move type_name: str, qos: Qos, key: KeyCodec) -> Result<(blood_rtps.Guid, Vec<Datagram>), str> {
+    create_endpoint(mut p, EndpointKind.Reader { keyed: true, key: .Some(key) }, move topic, move type_name, qos)
 }
 
 /// Matches the local endpoint `i` with every remote endpoint already known that belongs to it.
@@ -137,6 +179,11 @@ fn pair_matches(p: Participant, i: u64, j: u64) -> bool {
         return false
     }
     if p.endpoints[i].topic != p.remote_endpoints[j].data.topic || p.endpoints[i].type_name != p.remote_endpoints[j].data.type_name {
+        return false
+    }
+    // A keyed endpoint matches a keyed one, a keyless one a keyless one (the EntityId kinds of
+    // Table 9.1; CycloneDDS enforces the same).
+    if p.endpoints[i].guid.entity_id.is_keyed() != p.remote_endpoints[j].data.guid.entity_id.is_keyed() {
         return false
     }
     if p.endpoints[i].matches.contains(p.remote_endpoints[j].data.guid) {

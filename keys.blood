@@ -1,0 +1,412 @@
+namespace blood_dds
+
+// Keys and instances (RTPS 2.5 §§ 8.7.4, 8.7.10, 9.6.4.8; DDS 1.4 §§ 2.2.2.4.2.5–2.2.2.4.2.13,
+// 2.2.2.5.1): the KeyHash of an instance, how a reader that works in bytes reads the key of a
+// sample, and the instances a reader keeps. Everything here is a pure function of the
+// participant's state; the typed layer hands over the two functions that read the key.
+
+/// The KeyHash_t of a key holder (§ 9.6.4.8, steps 5.1 and 5.2): the serialized key itself when
+/// it takes at most sixteen octets, completed with zeros at the end; else the MD5 of it.
+pub fn key_hash_of(key: Vec<u8>) -> [u8; 16] {
+    let h: [u8; 16] = [0; 16]
+    if key.len() > 16 {
+        let d = std.crypto.md5(key.view_of())
+        let i: u64 = 0
+        while i < 16 {
+            h[i] = d[i]
+            i += 1
+        }
+        return h
+    }
+    let i: u64 = 0
+    while i < key.len() {
+        h[i] = key[i]
+        i += 1
+    }
+    h
+}
+
+/// The encapsulation header of a key-only SerializedPayload (§ 8.7.4): CDR_BE — a key holder is
+/// serialized big-endian, as the KeyHash takes it.
+pub const KEY_ENCAPSULATION: [u8; 4] = [0x00, 0x00, 0x00, 0x00]
+
+/// The SerializedPayload of a dispose or an unregister: the encapsulation, then the key holder.
+pub fn key_payload(key: Vec<u8>) -> Vec<u8> {
+    let v: Vec<u8> = Vec.new<u8>()
+    v.push_bytes(KEY_ENCAPSULATION)
+    v.push_bytes(key.view_of())
+    v
+}
+
+/// How the core reads the key of a sample of a type it does not know: two pure functions the
+/// typed layer hands over — the key holder of an encoded value, and the key holder that a
+/// key-only payload carries (§ 8.7.10: when the writer sent no key hash, the reader computes it
+/// from the data). Both take the SerializedPayload, encapsulation included, and fail with text.
+@derive(Copy)
+pub struct KeyCodec {
+    pub key_of: fn (Vec<u8>) -> Result<Vec<u8>, str>
+    pub from_key: fn (Vec<u8>) -> Result<Vec<u8>, str>
+}
+
+/// The instance a sample belongs to: the KeyHash the writer sent (PID_KEY_HASH) when there is
+/// one, else the one the codec reads from the payload — the key holder of the value, or of a
+/// key-only payload, each tried for the other; None for a reader whose type has no key.
+fn resolve_key(key: Option<KeyCodec>, sent: Option<[u8; 16]>, payload: Vec<u8>, key_only: bool) -> Result<Option<[u8; 16]>, str> {
+    match sent {
+        .Some(h) => .Ok(.Some(h)),
+        .None => match key {
+            .None => .Ok(.None),
+            .Some(c) => {
+                let holder: Result<Vec<u8>, str> = if key_only { (c.from_key)(payload) } else { (c.key_of)(payload) }
+                if holder is .Err(_) {
+                    holder = if key_only { (c.key_of)(payload) } else { (c.from_key)(payload) }
+                }
+                match holder {
+                    .Ok(k) => .Ok(.Some(key_hash_of(k))),
+                    .Err(m) => .Err("the key cannot be read from the sample: $m"),
+                }
+            },
+        },
+    }
+}
+
+/// An instance of a keyed topic as a reader keeps it (DDS 1.4 § 2.2.2.5.1.3, Figure 2.11).
+pub struct Instance {
+    pub key_hash: [u8; 16]
+    /// The remote writers that wrote the instance and neither unregistered it nor withdrew.
+    pub writers: Vec<blood_rtps.Guid>
+    /// True from a dispose until the next write.
+    pub disposed: bool
+    /// True once a writer wrote the instance: until then an empty list of writers is a state
+    /// the instance never left, not NOT_ALIVE_NO_WRITERS.
+    pub written: bool
+    /// How many times the instance became ALIVE again after a dispose (§ 2.2.2.5.1.5).
+    pub disposed_generation_count: u64
+    /// How many times the instance became ALIVE again after losing every writer.
+    pub no_writers_generation_count: u64
+    /// False while the instance is NEW to this reader: until a read or a take returns a sample
+    /// of its current generation (§ 2.2.2.5.1.8).
+    pub seen: bool
+}
+
+/// The instance states of § 2.2.2.5.1.3, as `SampleInfo` reports them.
+pub const INSTANCE_ALIVE: u8 = 0
+pub const INSTANCE_NOT_ALIVE_DISPOSED: u8 = 1
+pub const INSTANCE_NOT_ALIVE_NO_WRITERS: u8 = 2
+
+/// Instances a reader keeps at most: the resource limit of this release.
+pub const MAX_READER_INSTANCES: u64 = 256
+
+/// The state of an instance: disposed while a dispose stands and nothing was written since;
+/// with no writers once at least one wrote it; else ALIVE.
+pub fn Instance.state(i: Instance) -> u8 {
+    if i.disposed {
+        return INSTANCE_NOT_ALIVE_DISPOSED
+    }
+    if i.writers.len() == 0 && i.written {
+        return INSTANCE_NOT_ALIVE_NO_WRITERS
+    }
+    INSTANCE_ALIVE
+}
+
+/// The index of the instance of `key_hash` in reader `i`, or the length of the table.
+fn instance_index(p: Participant, i: u64, key_hash: [u8; 16]) -> u64 {
+    let k: u64 = 0
+    while k < p.endpoints[i].instances.len() {
+        if same_hash(p.endpoints[i].instances[k].key_hash, key_hash) {
+            return k
+        }
+        k += 1
+    }
+    p.endpoints[i].instances.len()
+}
+
+/// True when two KeyHashes are the same octets.
+pub fn same_hash(a: [u8; 16], b: [u8; 16]) -> bool {
+    let i: u64 = 0
+    let same = true
+    while i < 16 && same {
+        if a[i] != b[i] {
+            same = false
+        }
+        i += 1
+    }
+    same
+}
+
+/// Applies a change to the instance `k` of reader `i` (§ 2.2.2.5.1.3, Figure 2.11): a write
+/// adds its writer, and an instance that was disposed or without writers is reborn — the
+/// generation count of the state it left is incremented and it is NEW again; a dispose sets the
+/// flag; an unregister takes the writer away.
+fn apply_change(mut p: Participant, i: u64, k: u64, writer: blood_rtps.Guid, kind: u8) {
+    let dispose = (kind & blood_rtps.CHANGE_DISPOSE) != 0
+    let unregister = (kind & blood_rtps.CHANGE_UNREGISTER) != 0
+    if dispose {
+        p.endpoints[i].instances[k].disposed = true
+    }
+    if unregister {
+        let j: u64 = 0
+        while j < p.endpoints[i].instances[k].writers.len() {
+            if p.endpoints[i].instances[k].writers[j] == writer {
+                p.endpoints[i].instances[k].writers.try_remove(j)
+            } else {
+                j += 1
+            }
+        }
+        p.endpoints[i].instances[k].written = true
+    }
+    if dispose || unregister {
+        return
+    }
+    let reborn = p.endpoints[i].instances[k].disposed || (p.endpoints[i].instances[k].written && p.endpoints[i].instances[k].writers.len() == 0)
+    if p.endpoints[i].instances[k].disposed {
+        p.endpoints[i].instances[k].disposed_generation_count += 1
+    } else if reborn {
+        p.endpoints[i].instances[k].no_writers_generation_count += 1
+    }
+    p.endpoints[i].instances[k].disposed = false
+    p.endpoints[i].instances[k].written = true
+    if reborn {
+        p.endpoints[i].instances[k].seen = false
+    }
+    if !p.endpoints[i].instances[k].writers.contains(writer) {
+        p.endpoints[i].instances[k].writers.push(writer)
+    }
+}
+
+/// An instance nobody writes and that holds no sample is reclaimed (§ 2.2.2.5.1.8): the samples'
+/// instance indexes are moved down. Tells whether one went.
+fn reclaim_instance(mut p: Participant, i: u64) -> bool {
+    let k: u64 = 0
+    while k < p.endpoints[i].instances.len() {
+        let inst = p.endpoints[i].instances[k]
+        let held: u64 = 0
+        for s in p.endpoints[i].queue {
+            if s.instance is .Some(k2) && k2 == k {
+                held += 1
+            }
+        }
+        if held == 0 && inst.writers.len() == 0 {
+            p.endpoints[i].instances.try_remove(k)
+            for s in mut p.endpoints[i].queue {
+                match s.instance {
+                    .Some(k2) => {
+                        if k2 > k {
+                            s.instance = .Some(k2 - 1)
+                        }
+                    },
+                    .None => (),
+                }
+            }
+            return true
+        }
+        k += 1
+    }
+    false
+}
+
+/// A sample as the reader's queue keeps it, before the states are taken down for a collection.
+fn fresh_sample(writer: blood_rtps.Guid, sn: u64, move payload: Vec<u8>, kind: u8, key_hash: Option<[u8; 16]>, instance: Option<u64>, disposed_generation_count: u64, no_writers_generation_count: u64, now: u64) -> RawSample {
+    RawSample {
+        writer,
+        sn,
+        kind,
+        payload,
+        key_hash,
+        instance,
+        instance_state: INSTANCE_ALIVE,
+        view_new: true,
+        disposed_generation_count,
+        no_writers_generation_count,
+        latest_disposed_generation_count: disposed_generation_count,
+        latest_no_writers_generation_count: no_writers_generation_count,
+        read: false,
+        received_at_ns: now,
+    }
+}
+
+/// Queues a sample reader `i` received: the instance it belongs to is found or created and the
+/// change is applied to it, the generation counts are taken as they stand (§ 2.2.2.5.1.5), and
+/// the queue keeps the depth per instance. A sample whose key cannot be read is refused, and the
+/// reason is kept in `last_refusal`.
+fn accept_sample(mut p: Participant, i: u64, writer: blood_rtps.Guid, sn: u64, move payload: Vec<u8>, kind: u8, key_hash: Option<[u8; 16]>, key_only: bool) {
+    let resolved: Result<Option<[u8; 16]>, str> = resolve_key(p.endpoints[i].key, key_hash, payload, key_only)
+    let key = match resolved {
+        .Ok(k) => k,
+        .Err(m) => {
+            p.last_refusal = "${p.endpoints[i].topic}: the key of sample $sn cannot be read: $m"
+            return
+        },
+    }
+    let instance: Option<u64> = .None
+    let dgc: u64 = 0
+    let nwgc: u64 = 0
+    match key {
+        .Some(h) => {
+            let k = instance_index(p, i, h)
+            let k = if k < p.endpoints[i].instances.len() {
+                k
+            } else {
+                if k >= MAX_READER_INSTANCES && !reclaim_instance(mut p, i) {
+                    p.last_refusal = "${p.endpoints[i].topic}: sample $sn of a ${MAX_READER_INSTANCES + 1}th instance is refused"
+                    return
+                }
+                p.endpoints[i].instances.push(Instance { key_hash: h, writers: Vec.new<blood_rtps.Guid>(), disposed: false, written: false, disposed_generation_count: 0, no_writers_generation_count: 0, seen: false })
+                p.endpoints[i].instances.len() - 1
+            }
+            apply_change(mut p, i, k, writer, kind)
+            dgc = p.endpoints[i].instances[k].disposed_generation_count
+            nwgc = p.endpoints[i].instances[k].no_writers_generation_count
+            instance = .Some(k)
+        },
+        .None => (),
+    }
+    p.endpoints[i].queue.push(fresh_sample(writer, sn, payload, kind, key, instance, dgc, nwgc, p.now_ns))
+    p.stats.samples_received += 1
+    trim_queue(mut p, i, key)
+}
+
+/// Forgets the remote writer `writer` in every instance of reader `i`: it withdrew, which
+/// unregisters every instance it wrote (§ 2.2.3.21, the deletion of a DataWriter).
+fn writer_withdrawn(mut p: Participant, i: u64, writer: blood_rtps.Guid) {
+    for k in 0..p.endpoints[i].instances.len() {
+        let j: u64 = 0
+        while j < p.endpoints[i].instances[k].writers.len() {
+            if p.endpoints[i].instances[k].writers[j] == writer {
+                p.endpoints[i].instances[k].writers.try_remove(j)
+            } else {
+                j += 1
+            }
+        }
+    }
+}
+
+/// Keeps the newest `depth` samples of each instance in reader `i` (KEEP_LAST, § 2.2.3.18: the
+/// depth is per instance). A reader without keys has one instance, as before.
+fn trim_queue(mut p: Participant, i: u64, key_hash: Option<[u8; 16]>) {
+    let depth = p.endpoints[i].qos.depth.to_u64()
+    let more = true
+    while more {
+        more = false
+        let count: u64 = 0
+        let first: u64 = p.endpoints[i].queue.len()
+        let j: u64 = 0
+        while j < p.endpoints[i].queue.len() {
+            if same_opt(p.endpoints[i].queue[j].key_hash, key_hash) {
+                if count == 0 {
+                    first = j
+                }
+                count += 1
+            }
+            j += 1
+        }
+        if count > depth && first < p.endpoints[i].queue.len() {
+            p.endpoints[i].queue.try_remove(first)
+            more = true
+        }
+    }
+}
+
+fn same_opt(a: Option<[u8; 16]>, b: Option<[u8; 16]>) -> bool {
+    match (a, b) {
+        (.None, .None) => true,
+        (.Some(x), .Some(y)) => same_hash(x, y),
+        _ => false,
+    }
+}
+
+/// Takes down, for each sample of a collection the reader `i` is about to return, what
+/// `SampleInfo` states at that moment (§§ 2.2.2.5.1.3, 2.2.2.5.1.8): the state of its instance,
+/// whether the instance is NEW, and the counts of its latest sample. The samples are then READ,
+/// and the instances they belong to are no longer NEW.
+fn snapshot(mut p: Participant, i: u64) {
+    for k in 0..p.endpoints[i].queue.len() {
+        match p.endpoints[i].queue[k].instance {
+            .Some(n) => {
+                if n < p.endpoints[i].instances.len() {
+                    let inst = p.endpoints[i].instances[n]
+                    p.endpoints[i].queue[k].instance_state = Instance.state(inst)
+                    p.endpoints[i].queue[k].view_new = !inst.seen
+                    p.endpoints[i].queue[k].latest_disposed_generation_count = inst.disposed_generation_count
+                    p.endpoints[i].queue[k].latest_no_writers_generation_count = inst.no_writers_generation_count
+                }
+            },
+            .None => (),
+        }
+    }
+    for k in 0..p.endpoints[i].instances.len() {
+        let returned = false
+        for s in p.endpoints[i].queue {
+            if s.instance is .Some(n2) && n2 == k {
+                returned = true
+            }
+        }
+        if returned {
+            p.endpoints[i].instances[k].seen = true
+        }
+    }
+}
+
+/// Marks every sample in the queue of reader `i` as READ (§ 2.2.2.5.1.2).
+fn mark_read(mut p: Participant, i: u64) {
+    for s in mut p.endpoints[i].queue {
+        s.read = true
+    }
+}
+
+/// Reclaims every instance of reader `i` that nobody writes and that holds no sample.
+fn reclaim_instances(mut p: Participant, i: u64) {
+    let again = true
+    while again {
+        again = reclaim_instance(mut p, i)
+    }
+}
+
+/// The KeyHash of the first PID_KEY_HASH of an inline QoS list, when there is one.
+pub fn inline_hash(inline_qos: Vec<blood_rtps.Parameter>) -> Option<[u8; 16]> {
+    for q in inline_qos {
+        if q.id == blood_rtps.PID_KEY_HASH && q.value.len() >= 16 {
+            let h: [u8; 16] = [0; 16]
+            let i: u64 = 0
+            while i < 16 {
+                h[i] = q.value[i]
+                i += 1
+            }
+            return .Some(h)
+        }
+    }
+    .None
+}
+
+/// An instance a writer registered: its KeyHash and the key holder a dispose or an unregister
+/// sends, so that the handle alone is enough to withdraw it.
+pub struct RegisteredInstance {
+    pub key_hash: [u8; 16]
+    pub key: Vec<u8>
+    /// False after a dispose or an unregister, until the next write or registration.
+    pub alive: bool
+}
+
+/// The index of the registered instance of `key_hash` in writer `i`, or the length of the table.
+fn registered_index(p: Participant, i: u64, key_hash: [u8; 16]) -> u64 {
+    let k: u64 = 0
+    while k < p.endpoints[i].registered.len() {
+        if same_hash(p.endpoints[i].registered[k].key_hash, key_hash) {
+            return k
+        }
+        k += 1
+    }
+    p.endpoints[i].registered.len()
+}
+
+/// Registers, in writer `i`, the instance of `key_hash` whose key holder is `key` — again
+/// nothing changes (§ 2.2.2.4.2.5: the operation is idempotent). Registration is local: RTPS
+/// does not propagate it until the first value is written (§ 8.7.4).
+fn register(mut p: Participant, i: u64, key_hash: [u8; 16], move key: Vec<u8>) {
+    let k = registered_index(p, i, key_hash)
+    if k < p.endpoints[i].registered.len() {
+        p.endpoints[i].registered[k].alive = true
+        return
+    }
+    p.endpoints[i].registered.push(RegisteredInstance { key_hash, key, alive: true })
+}

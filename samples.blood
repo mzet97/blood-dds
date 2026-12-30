@@ -57,10 +57,17 @@ pub fn Participant.write(mut p: Participant, writer: blood_rtps.Guid, move paylo
     if !p.endpoints[i].is_writer {
         return .Err("the endpoint is not a writer")
     }
-    let padded = pad_to_four(payload)
+    .Ok(send_sample_from(mut p, i, pad_to_four(payload), blood_rtps.CHANGE_ALIVE, .None))
+}
+
+/// Puts an already padded sample on the wire from the endpoint `i`: kept and sent by a
+/// RELIABLE writer, sent and forgotten by a BEST_EFFORT one. `kind` is the kind of change and
+/// `key_hash` the KeyHash of its instance, which the DATA — or its first fragment — carries.
+fn send_sample_from(mut p: Participant, i: u64, move padded: Vec<u8>, kind: u8, key_hash: Option<[u8; 16]>) -> Vec<Datagram> {
+    let writer = p.endpoints[i].guid
     let pendings: Vec<Pending> = Vec.new<Pending>()
     if p.endpoints[i].qos.reliable {
-        let (sn, actions) = p.endpoints[i].writer.write(padded)
+        let (sn, actions) = p.endpoints[i].writer.write_keyed(padded, kind, key_hash)
         queue_to_each(mut pendings, move actions, reader_locators(p, i), p.endpoints[i].writer)
     } else {
         // Best effort: the DATA goes out as it is, to every matched reader; nothing is kept.
@@ -75,7 +82,7 @@ pub fn Participant.write(mut p: Participant, writer: blood_rtps.Guid, move paylo
             while first <= count {
                 let offset = blood_rtps.fragment_offset(first, FRAGMENT_SIZE)
                 let len = blood_rtps.fragment_len(first, 1, FRAGMENT_SIZE, sample_size)
-                let action = blood_rtps.Action.DataFrag { writer, reader: .None, sn, kind: blood_rtps.CHANGE_ALIVE, key_hash: .None, first, n: 1, fragment_size: FRAGMENT_SIZE, sample_size }
+                let action = blood_rtps.Action.DataFrag { writer, reader: .None, sn, kind, key_hash, first, n: 1, fragment_size: FRAGMENT_SIZE, sample_size }
                 for l in dests {
                     pendings.push(Pending { to: l, action: action_copy(action), payload: padded.view_of()[offset .. offset + len].to_vec() })
                 }
@@ -83,14 +90,116 @@ pub fn Participant.write(mut p: Participant, writer: blood_rtps.Guid, move paylo
             }
         } else {
             for l in dests {
-                pendings.push(Pending { to: l, action: blood_rtps.Action.Data { writer, reader: .None, sn, kind: blood_rtps.CHANGE_ALIVE, key_hash: .None }, payload: padded.view_of().to_vec() })
+                pendings.push(Pending { to: l, action: blood_rtps.Action.Data { writer, reader: .None, sn, kind, key_hash }, payload: padded.view_of().to_vec() })
             }
         }
     }
-    .Ok(emit(p, pendings))
+    emit(p, pendings)
 }
 
-/// Takes the samples of `reader`, oldest first. The queue is emptied.
+/// Writes an alive sample of the instance of KeyHash `key_hash`, whose key holder is `key`, from
+/// `writer`: the instance is registered if it was not, and the DATA — or its first fragment —
+/// carries the KeyHash as PID_KEY_HASH (§ 8.7.10), so that the reader need not decode the key.
+pub fn Participant.write_keyed(mut p: Participant, writer: blood_rtps.Guid, move payload: Vec<u8>, key_hash: [u8; 16], move key: Vec<u8>) -> Result<Vec<Datagram>, str> {
+    let i = match Participant.endpoint(p, writer) {
+        .Some(i) => i,
+        .None => return .Err("no endpoint with this GUID"),
+    }
+    if !p.endpoints[i].is_writer {
+        return .Err("the endpoint is not a writer")
+    }
+    if !p.endpoints[i].keyed {
+        return .Err("the writer's type has no key")
+    }
+    register(mut p, i, key_hash, move key)
+    .Ok(send_sample_from(mut p, i, pad_to_four(payload), blood_rtps.CHANGE_ALIVE, .Some(key_hash)))
+}
+
+/// Registers, in `writer`, the instance of KeyHash `key_hash` whose key holder is `key`
+/// (§ 2.2.2.4.2.5). Nothing is sent: RTPS propagates a registration with its first value
+/// (§ 8.7.4). Registering twice is the same as once.
+pub fn Participant.register_instance(mut p: Participant, writer: blood_rtps.Guid, key_hash: [u8; 16], move key: Vec<u8>) -> Result<(), str> {
+    let i = match Participant.endpoint(p, writer) {
+        .Some(i) => i,
+        .None => return .Err("no endpoint with this GUID"),
+    }
+    if !p.endpoints[i].is_writer {
+        return .Err("the endpoint is not a writer")
+    }
+    if !p.endpoints[i].keyed {
+        return .Err("the writer's type has no key")
+    }
+    register(mut p, i, key_hash, move key)
+    .Ok(())
+}
+
+/// Disposes the instance of `key_hash` from `writer` (§ 2.2.2.4.2.13): a DATA with the key
+/// alone as its payload — the K flag — PID_KEY_HASH and STATUS_INFO with the dispose flag, as
+/// § 8.7.4 has a change of instance state travel. The instance stays registered.
+pub fn Participant.dispose(mut p: Participant, writer: blood_rtps.Guid, key_hash: [u8; 16], move key: Vec<u8>) -> Result<Vec<Datagram>, str> {
+    let i = match Participant.endpoint(p, writer) {
+        .Some(i) => i,
+        .None => return .Err("no endpoint with this GUID"),
+    }
+    if !p.endpoints[i].is_writer {
+        return .Err("the endpoint is not a writer")
+    }
+    if !p.endpoints[i].keyed {
+        return .Err("the writer's type has no key")
+    }
+    register(mut p, i, key_hash, key.view_of().to_vec())
+    let out = match send_keyed_change(mut p, i, key_hash, move key, blood_rtps.CHANGE_DISPOSE) {
+        .Ok(d) => d,
+        .Err(m) => return .Err(m),
+    }
+    let k = registered_index(p, i, key_hash)
+    p.endpoints[i].registered[k].alive = false
+    .Ok(out)
+}
+
+/// Unregisters the instance of `key_hash` from `writer` (§ 2.2.2.4.2.7): a DATA with the key
+/// alone, PID_KEY_HASH and STATUS_INFO with the unregister flag — and the dispose flag too when
+/// the instance is still alive, as WRITER_DATA_LIFECYCLE's autodispose_unregistered_instances
+/// does by default (§ 2.2.3.21). The registration ends.
+pub fn Participant.unregister(mut p: Participant, writer: blood_rtps.Guid, key_hash: [u8; 16], move key: Vec<u8>) -> Result<Vec<Datagram>, str> {
+    let i = match Participant.endpoint(p, writer) {
+        .Some(i) => i,
+        .None => return .Err("no endpoint with this GUID"),
+    }
+    if !p.endpoints[i].is_writer {
+        return .Err("the endpoint is not a writer")
+    }
+    if !p.endpoints[i].keyed {
+        return .Err("the writer's type has no key")
+    }
+    let k = registered_index(p, i, key_hash)
+    let alive = k < p.endpoints[i].registered.len() && p.endpoints[i].registered[k].alive
+    let kind = if alive { blood_rtps.CHANGE_DISPOSE | blood_rtps.CHANGE_UNREGISTER } else { blood_rtps.CHANGE_UNREGISTER }
+    let out = match send_keyed_change(mut p, i, key_hash, move key, kind) {
+        .Ok(d) => d,
+        .Err(m) => return .Err(m),
+    }
+    if k < p.endpoints[i].registered.len() {
+        p.endpoints[i].registered.try_remove(k)
+    }
+    .Ok(out)
+}
+
+/// The key holder of the instance `key_hash` registered in `writer` (§ 2.2.2.4.2.9), when it is.
+pub fn Participant.get_key_value(p: Participant, writer: blood_rtps.Guid, key_hash: [u8; 16]) -> Option<Vec<u8>> {
+    let i = match Participant.endpoint(p, writer) {
+        .Some(i) => i,
+        .None => return .None,
+    }
+    let k = registered_index(p, i, key_hash)
+    if k < p.endpoints[i].registered.len() {
+        return .Some(p.endpoints[i].registered[k].key.view_of().to_vec())
+    }
+    .None
+}
+
+/// Takes the samples of `reader`, oldest first. The queue is emptied; the samples are NOT_READ
+/// whatever their `read` said; an instance nobody writes that held no other sample is reclaimed.
 pub fn Participant.take(mut p: Participant, reader: blood_rtps.Guid) -> Result<Vec<RawSample>, str> {
     let i = match Participant.endpoint(p, reader) {
         .Some(i) => i,
@@ -99,11 +208,18 @@ pub fn Participant.take(mut p: Participant, reader: blood_rtps.Guid) -> Result<V
     if p.endpoints[i].is_writer {
         return .Err("the endpoint is not a reader")
     }
-    .Ok(std.mem.take(mut p.endpoints[i].queue))
+    snapshot(mut p, i)
+    let out = std.mem.take(mut p.endpoints[i].queue)
+    for s in mut out {
+        s.read = false
+    }
+    reclaim_instances(mut p, i)
+    .Ok(out)
 }
 
-/// The samples of `reader` as they stand, oldest first. The queue is kept.
-pub fn Participant.read(p: Participant, reader: blood_rtps.Guid) -> Result<Vec<RawSample>, str> {
+/// The samples of `reader` as they stand, oldest first, with their `SampleInfo` state taken
+/// down; the queue is kept and its samples become READ (§ 2.2.2.5.1.2).
+pub fn Participant.read(mut p: Participant, reader: blood_rtps.Guid) -> Result<Vec<RawSample>, str> {
     let i = match Participant.endpoint(p, reader) {
         .Some(i) => i,
         .None => return .Err("no endpoint with this GUID"),
@@ -111,11 +227,33 @@ pub fn Participant.read(p: Participant, reader: blood_rtps.Guid) -> Result<Vec<R
     if p.endpoints[i].is_writer {
         return .Err("the endpoint is not a reader")
     }
+    snapshot(mut p, i)
     let out: Vec<RawSample> = Vec.new<RawSample>()
     for s in p.endpoints[i].queue {
-        out.push(RawSample { writer: s.writer, sn: s.sn, payload: s.payload.view_of().to_vec(), kind: s.kind })
+        out.push(clone_sample(s))
     }
+    mark_read(mut p, i)
     .Ok(out)
+}
+
+/// A copy of a sample as it stands in a queue.
+pub fn clone_sample(s: RawSample) -> RawSample {
+    RawSample {
+        writer: s.writer,
+        sn: s.sn,
+        kind: s.kind,
+        payload: s.payload.view_of().to_vec(),
+        key_hash: s.key_hash,
+        instance: s.instance,
+        instance_state: s.instance_state,
+        view_new: s.view_new,
+        disposed_generation_count: s.disposed_generation_count,
+        no_writers_generation_count: s.no_writers_generation_count,
+        latest_disposed_generation_count: s.latest_disposed_generation_count,
+        latest_no_writers_generation_count: s.latest_no_writers_generation_count,
+        read: true,
+        received_at_ns: s.received_at_ns,
+    }
 }
 
 /// How many remote endpoints `endpoint` is matched with.
@@ -126,12 +264,14 @@ pub fn Participant.matched(p: Participant, endpoint: blood_rtps.Guid) -> u64 {
     }
 }
 
-/// Forgets the remote endpoint `g`: every local endpoint it was matched with lets it go.
+/// Forgets the remote endpoint `g`: every local endpoint it was matched with lets it go. A
+/// remote writer that is gone unregisters every instance it wrote in our readers (§ 2.2.3.21).
 fn forget_remote_endpoint(mut p: Participant, g: blood_rtps.Guid) {
     for i in 0..p.endpoints.len() {
         if p.endpoints[i].is_writer {
             p.endpoints[i].writer.remove_reader(g)
         } else {
+            writer_withdrawn(mut p, i, g)
             let k = 0
             while k < p.endpoints[i].readers.len() {
                 if p.endpoints[i].readers[k].writer == g {
@@ -160,6 +300,20 @@ pub fn Participant.remove_endpoint(mut p: Participant, endpoint: blood_rtps.Guid
         .None => return .Err("no endpoint with this GUID"),
     }
     let stream = sedp_stream(p.endpoints[i].is_writer)
+    // A writer that is deleted unregisters every instance it managed, disposing of those still
+    // alive (§ 2.2.3.21): one DATA with the key alone for each, before the withdrawal itself.
+    let out: Vec<Datagram> = Vec.new<Datagram>()
+    if p.endpoints[i].is_writer && p.endpoints[i].keyed {
+        let registered = std.mem.take(mut p.endpoints[i].registered)
+        for r in move registered {
+            let kind = if r.alive { blood_rtps.CHANGE_DISPOSE | blood_rtps.CHANGE_UNREGISTER } else { blood_rtps.CHANGE_UNREGISTER }
+            let out_one = match send_keyed_change(mut p, i, r.key_hash, move r.key, kind) {
+                .Ok(d) => d,
+                .Err(_) => Vec.new<Datagram>(),
+            }
+            out.append_move(out_one)
+        }
+    }
     let payload = match endpoint_payload(endpoint, p.endpoints[i].topic, p.endpoints[i].type_name, p.endpoints[i].qos, p.default_unicast) {
         .Ok(b) => b,
         .Err(e) => return .Err("$e"),
@@ -169,5 +323,12 @@ pub fn Participant.remove_endpoint(mut p: Participant, endpoint: blood_rtps.Guid
     ()
     let pendings: Vec<Pending> = Vec.new<Pending>()
     queue_to_each(mut pendings, actions, known_metatraffic(p), p.sedp_writers[stream])
-    .Ok(emit(p, pendings))
+    out.append_move(emit(p, pendings))
+    .Ok(out)
+}
+
+/// A change of instance state from writer `i`: the key alone as the payload, the KeyHash and the
+/// flags in the inline QoS.
+fn send_keyed_change(mut p: Participant, i: u64, key_hash: [u8; 16], move key: Vec<u8>, kind: u8) -> Result<Vec<Datagram>, str> {
+    .Ok(send_sample_from(mut p, i, key_payload(key), kind, .Some(key_hash)))
 }

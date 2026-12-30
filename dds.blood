@@ -146,8 +146,8 @@ pub fn DomainParticipant.take<T: TypeSupport>(mut p: DomainParticipant, reader: 
 }
 
 /// Reads every sample of `reader`, decoded, leaving them in the queue.
-pub fn DomainParticipant.read<T: TypeSupport>(p: DomainParticipant, reader: DataReader<T>) -> Result<Vec<Sample<T>>, str> {
-    let raw = match Participant.read(p.core, reader.guid) {
+pub fn DomainParticipant.read<T: TypeSupport>(mut p: DomainParticipant, reader: DataReader<T>) -> Result<Vec<Sample<T>>, str> {
+    let raw = match Participant.read(mut p.core, reader.guid) {
         .Ok(s) => s,
         .Err(m) => return .Err(m),
     }

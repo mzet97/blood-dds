@@ -167,7 +167,7 @@ test "a typed writer and reader find each other, exchange decoded samples, and r
         }
         let once = typed_read<Echo>(mut b, reader, 2, std.sys.Clock.now() + 5_000_000_000)
         assert once.len() == 2
-        let again = match DomainParticipant.read<Echo>(b, reader) {
+        let again = match DomainParticipant.read<Echo>(mut b, reader) {
             .Ok(s) => s,
             .Err(m) => {
                 assert m == ""
@@ -266,7 +266,7 @@ test "a sample that cannot be decoded is reported by type, not handed over as by
         let deadline = std.sys.Clock.now() + 5_000_000_000
         let arrived = false
         while !arrived {
-            match Participant.read(b.core, reader.guid) {
+            match Participant.read(mut b.core, reader.guid) {
                 .Ok(raw) => arrived = raw.len() == 1,
                 .Err(_) => (),
             }
@@ -320,7 +320,7 @@ fn typed_read<T: TypeSupport>(mut p: DomainParticipant, reader: DataReader<T>, c
     let shown: Vec<Sample<T>> = []
     let done = false
     while !done {
-        match DomainParticipant.read<T>(p, reader) {
+        match DomainParticipant.read<T>(mut p, reader) {
             .Ok(s) => shown = s,
             .Err(m) => {
                 assert m == ""
