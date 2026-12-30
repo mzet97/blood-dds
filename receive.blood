@@ -235,7 +235,7 @@ fn spdp_data(mut p: Participant, sn: u64, kind: u8, payload: [u8], from: blood_r
 fn sedp_history(w: blood_rtps.ReliableWriter) -> Vec<blood_rtps.Action> {
     let out: Vec<blood_rtps.Action> = Vec.new<blood_rtps.Action>()
     for s in w.history {
-        out.push(blood_rtps.Action.Data { writer: w.writer, reader: .None, sn: s.sn, kind: s.kind })
+        out.push(blood_rtps.Action.Data { writer: w.writer, reader: .None, sn: s.sn, kind: s.kind, key_hash: s.key_hash })
     }
     out
 }

@@ -238,6 +238,7 @@ test "every datagram names its destination in INFO_DST; a datagram naming anothe
         first_sn: 1,
         last_sn: 1,
         count: 7,
+        liveliness: false,
     }
     let m = blood_rtps.Message.new(blood_rtps.MessageHeader { version: blood_rtps.PROTOCOL_VERSION, vendor_id: blood_rtps.VENDORID_UNKNOWN, guid_prefix: l.b.config.prefix })
     m.push(blood_rtps.Submessage.InfoDestination { guid_prefix: other })
@@ -254,6 +255,7 @@ test "every datagram names its destination in INFO_DST; a datagram naming anothe
         first_sn: 1,
         last_sn: 1,
         count: 8,
+        liveliness: false,
     }, [])?)
     let bytes2 = blood_rtps.encode(again, .LittleEndian)?
     // A SEDP reader answers at once: the response delay is the readers' of user data alone.
@@ -276,6 +278,7 @@ test "the SEDP readers answer a HEARTBEAT at once, whatever the response delay o
         first_sn: 1,
         last_sn: 1,
         count: 100,
+        liveliness: false,
     }
     beat.push(blood_rtps.action_submessage(pubs, [])?)
     let subs = blood_rtps.Action.Heartbeat {
@@ -284,6 +287,7 @@ test "the SEDP readers answer a HEARTBEAT at once, whatever the response delay o
         first_sn: 1,
         last_sn: 1,
         count: 100,
+        liveliness: false,
     }
     beat.push(blood_rtps.action_submessage(subs, [])?)
     let reply = l.a.on_datagram(blood_rtps.encode(beat, .LittleEndian)?, l.b.metatraffic)

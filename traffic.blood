@@ -36,9 +36,9 @@ fn no_payload() -> Vec<u8> {
 /// A copy of an action: every part of it is a value, and the two sets are copied.
 fn action_copy(a: blood_rtps.Action) -> blood_rtps.Action {
     match a {
-        .Data { writer, reader, sn, kind } => blood_rtps.Action.Data { writer, reader, sn, kind },
-        .DataFrag { writer, reader, sn, kind, first, n, fragment_size, sample_size } => blood_rtps.Action.DataFrag { writer, reader, sn, kind, first, n, fragment_size, sample_size },
-        .Heartbeat { writer, reader, first_sn, last_sn, count } => blood_rtps.Action.Heartbeat { writer, reader, first_sn, last_sn, count },
+        .Data { writer, reader, sn, kind, key_hash } => blood_rtps.Action.Data { writer, reader, sn, kind, key_hash },
+        .DataFrag { writer, reader, sn, kind, key_hash, first, n, fragment_size, sample_size } => blood_rtps.Action.DataFrag { writer, reader, sn, kind, key_hash, first, n, fragment_size, sample_size },
+        .Heartbeat { writer, reader, first_sn, last_sn, count, liveliness } => blood_rtps.Action.Heartbeat { writer, reader, first_sn, last_sn, count, liveliness },
         .HeartbeatFrag { writer, reader, sn, last_fragment_num, count } => blood_rtps.Action.HeartbeatFrag { writer, reader, sn, last_fragment_num, count },
         .AckNack { reader, writer, missing, count } => blood_rtps.Action.AckNack { reader, writer, missing: missing.cloned(), count },
         .NackFrag { reader, writer, sn, missing, count } => blood_rtps.Action.NackFrag { reader, writer, sn, missing: missing.cloned(), count },
@@ -76,22 +76,26 @@ fn queue_to_each(mut out: Vec<Pending>, move actions: Vec<blood_rtps.Action>, de
     }
 }
 
-/// The octets the inline QoS of a kind of change takes: PID_STATUS_INFO — four of parameter,
-/// four of value — and the sentinel; nothing for an alive sample.
-fn inline_qos_len(kind: u8) -> u64 {
-    if kind == blood_rtps.CHANGE_ALIVE {
-        0
-    } else {
-        12
+/// The octets the inline QoS of a change takes: PID_STATUS_INFO — four of parameter, four of
+/// value — for one that is not alive, PID_KEY_HASH — four of parameter, sixteen of value — for
+/// one that belongs to a keyed instance, and the sentinel; nothing for an unkeyed alive sample.
+fn inline_qos_len(kind: u8, key_hash: Option<[u8; 16]>) -> u64 {
+    let n: u64 = 0
+    if kind != blood_rtps.CHANGE_ALIVE {
+        n += 8
     }
+    if key_hash is .Some(_) {
+        n += 20
+    }
+    if n > 0 { n + 4 } else { 0 }
 }
 
 /// The octets a submessage takes on the wire, its header and the padding to four included:
 /// what decides where one message ends and the next begins.
 fn submessage_len(a: blood_rtps.Action, payload_len: u64) -> u64 {
     let content = match a {
-        .Data { kind, .. } => 16 + inline_qos_len(kind) + payload_len,
-        .DataFrag { kind, first, .. } => 32 + (if first == 1 { inline_qos_len(kind) } else { 0 }) + payload_len,
+        .Data { kind, key_hash, .. } => 16 + inline_qos_len(kind, key_hash) + payload_len,
+        .DataFrag { kind, key_hash, first, .. } => 32 + (if first == 1 { inline_qos_len(kind, key_hash) } else { 0 }) + payload_len,
         .Heartbeat { .. } => 28,
         .HeartbeatFrag { .. } => 24,
         .AckNack { missing, .. } => 28 + 4 * missing.words().len(),

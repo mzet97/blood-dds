@@ -75,7 +75,7 @@ pub fn Participant.write(mut p: Participant, writer: blood_rtps.Guid, move paylo
             while first <= count {
                 let offset = blood_rtps.fragment_offset(first, FRAGMENT_SIZE)
                 let len = blood_rtps.fragment_len(first, 1, FRAGMENT_SIZE, sample_size)
-                let action = blood_rtps.Action.DataFrag { writer, reader: .None, sn, kind: blood_rtps.CHANGE_ALIVE, first, n: 1, fragment_size: FRAGMENT_SIZE, sample_size }
+                let action = blood_rtps.Action.DataFrag { writer, reader: .None, sn, kind: blood_rtps.CHANGE_ALIVE, key_hash: .None, first, n: 1, fragment_size: FRAGMENT_SIZE, sample_size }
                 for l in dests {
                     pendings.push(Pending { to: l, action: action_copy(action), payload: padded.view_of()[offset .. offset + len].to_vec() })
                 }
@@ -83,7 +83,7 @@ pub fn Participant.write(mut p: Participant, writer: blood_rtps.Guid, move paylo
             }
         } else {
             for l in dests {
-                pendings.push(Pending { to: l, action: blood_rtps.Action.Data { writer, reader: .None, sn, kind: blood_rtps.CHANGE_ALIVE }, payload: padded.view_of().to_vec() })
+                pendings.push(Pending { to: l, action: blood_rtps.Action.Data { writer, reader: .None, sn, kind: blood_rtps.CHANGE_ALIVE, key_hash: .None }, payload: padded.view_of().to_vec() })
             }
         }
     }
