@@ -10,6 +10,7 @@
 #   bash docs/evidence/run-m2.sh case-d     # Blood publisher -> Rust subscriber, three times, with a capture
 #   bash docs/evidence/run-m2.sh case-e     # what must not match (domain, topic, type, QoS) and a control
 #   bash docs/evidence/run-m2.sh case-f     # a restarted peer: lease expiry, a new GUID, a new match
+#   bash docs/evidence/run-m2.sh audit      # AUDIT-01 (no foreign interface, five repositories) and AUDIT-02
 # Writes m2-*.log next to this script. Every section records the command it ran; the exit
 # status of each step is printed after it.
 set -u
@@ -35,7 +36,7 @@ xml() {
 # xml_fixed <file> <Tracing element>: the configuration of every case with CycloneDDS after the
 # first attempt — a fixed participant index (otherwise CycloneDDS takes "none" with multicast
 # available and listens on a random port, ENV-22) and the Blood subscriber's metatraffic port
-# as a peer (index 7: 16660 + 2 x 7, Table 9.8), so each side looks for the other from its start.
+# as a peer (index 7: 16660 + 2 x 7, Table 9.15), so each side looks for the other from its start.
 xml_fixed() {
   printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
     '<CycloneDDS xmlns="https://cdds.io/config">' '  <Domain id="any">' '    <General>' \
@@ -118,7 +119,6 @@ case_a() {
   echo "# Case A — Rust -> Rust control — generated $(stamp)"
   load_lab
   cd "$LAB" || exit 1   # CycloneDDS writes its trace file into the working directory
-  cd "$LAB" || exit 1   # CycloneDDS writes its trace file into the working directory
   SUB="$BLOODDDS_LAB_EXAMPLES/interop_sub"; PUB="$BLOODDDS_LAB_EXAMPLES/interop_pub"
   pair "A0: interface 127.0.0.1 (expected TIMEOUT: unicast loopback arrives on loopback0)" "$SUB" "$PUB" 1 \
     "CYCLONEDDS_URI=file://$LAB/cyclonedds-trace-127.xml"
@@ -137,6 +137,7 @@ gate() {
     echo "## $repo"
     cd "$ROOT/$repo" || exit 1
     echo "commit $(git rev-parse --short HEAD)  dirty_files=$(git status --porcelain | wc -l)"
+    git status --porcelain | sed 's/^/    /'
     run blood check
     run blood lint
     for mode in "" "--seeds 0:64" "--engine native" "--release"; do
@@ -218,16 +219,17 @@ case_c() {
 }
 
 # capture <pcap> <log>: an independent capture on lo for the RTPS ports, started in the
-# background; prints the pid. Permission is refused until the owner grants it (ENV-21).
+# background of this shell; its pid is left in CPID. Permission is refused until the owner
+# grants it (ENV-21); tshark then says so in the log, and exits on its own.
 capture_start() {
   tshark -i lo -f "udp and portrange 7400-7699" -w "$1" > "$2" 2>&1 &
-  echo $!
+  CPID=$!
 }
 
-# capture_stop <pid> <pcap> <log> <subscriber output>
+# capture_stop <pcap> <log>: lets the capture end, prints its exit status and what it said.
 capture_stop() {
-  local pid="$1" pcap="$2" log="$3"
-  sleep 1; kill -INT "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; echo "tshark exit=$?"
+  local pcap="$1" log="$2"
+  sleep 2; kill -INT "$CPID" 2>/dev/null; wait "$CPID" 2>/dev/null; echo "tshark exit=$?"
   echo "--- tshark stderr"; cat "$log"
   if [ -s "$pcap" ]; then
     echo "--- tshark -r $(basename "$pcap") : RTPS protocol frames"
@@ -247,10 +249,10 @@ case_d() {
   for i in 1 2 3; do
     local pcap="$LAB/trace/m2-case-d-$i.pcapng" tlog="$LAB/trace/m2-case-d-$i.tshark.log"
     echo; echo "## D$i: Rust subscriber, Blood publisher — $(stamp)"
-    local cpid; cpid=$(capture_start "$pcap" "$tlog"); echo "capture pid=$cpid ($pcap)"
+    capture_start "$pcap" "$tlog"; echo "capture pid=$CPID ($pcap)"
     pair_ee "D$i: Rust subscriber, Blood publisher (expected PASS)" \
       "$BLOODDDS_LAB_EXAMPLES/interop_sub" "$BIN/blood_interop_pub" 1 "$CYC" "$BADDR DDS_PARTICIPANT_INDEX=8"
-    capture_stop "$cpid" "$pcap" "$tlog"
+    capture_stop "$pcap" "$tlog"
   done
 }
 
@@ -308,16 +310,239 @@ case_f() {
     timeout 60 "$BIN/blood_interop_pub" > "$BIN/m2_pub.out" 2>&1 ); echo "publisher 2 exit=$?"
   cat "$BIN/m2_pub.out"
   wait "$sp"; echo "subscriber exit=$?"
-  echo "--- subscriber: writer lines, restart, expiry in the trace, verdict"
-  grep -E "^interop_sub: (writer|restart|OK|MISMATCH|TIMEOUT)|expired=[1-9]" "$BIN/m2_sub.out" | cut -c1-300 | head -30
+  echo "--- subscriber: every line but the periodic counters and the SEDP echoes"
+  grep -v "spdp sent=\|last sedp:" "$BIN/m2_sub.out" | cut -c1-300 | head -40
   echo "--- subscriber: the counters around the expiry (known=1, then known=0 with expired=1, then known=1 again)"
   grep -E "participants known=" "$BIN/m2_sub.out" | sed -E 's/.*samples rx=([0-9]+).*participants (known=[0-9]+ expired=[0-9]+ \[[^]]*\]).*/rx=\1 \2/' | uniq -c | head -20
   rm -f "$BIN/m2_sub.out" "$BIN/m2_pub.out"
 }
 
+# AUDIT-01: no foreign interface in any package of the graph — the five repositories, the one
+# still empty of code included — manifests and pins on record.
+# AUDIT-02: Blood -> Blood with an empty environment — no LD_LIBRARY_PATH, no CycloneDDS, only
+# the Blood toolchain on the path — and what the interop binaries link.
+audit() {
+  echo "# M2 independence audit — generated $(stamp)"
+  repos=(blood-cdr blood-udp blood-rtps blood-idl BloodDDS)
+  pat='extern service|\bffi\b|allow_ffi|allow_callbacks|std\.os\.Libc|std\.sys\.Process|@export|abi\.C|std\.Unsafe|\.spawn|Command'
+  total=0
+  for repo in "${repos[@]}"; do
+    cd "$ROOT/$repo" || exit 1
+    n=$(find . -name "*.blood" -not -path "./.blood/*" | wc -l)
+    total=$((total + n))
+    echo "## $repo — commit $(git rev-parse --short HEAD) — $n .blood files"
+    echo "\$ grep -rn -i -E \"$pat\" --include='*.blood' (excluding .blood/ build dir)"
+    grep -rn -i -E "$pat" --include="*.blood" --exclude-dir=.blood . ; echo "[grep exit $? — 1 means no match]"
+    echo "\$ manifests"
+    for m in package.blood workspace.blood examples/package.blood; do
+      [ -f "$m" ] && { echo "--- $m"; cat "$m"; }
+    done
+  done
+  echo
+  echo "## total .blood files audited: $total"
+  echo "## dependency graph (package.lock pins)"
+  for repo in "${repos[@]}"; do
+    cd "$ROOT/$repo" || exit 1
+    [ -f package.lock ] && { echo "--- $repo/package.lock"; grep -E "name:|commit:|caps:" package.lock; }
+  done
+  echo
+  echo "## what the Blood interop binaries link (readelf -d | grep NEEDED)"
+  for b in blood_interop_sub blood_interop_pub; do echo "--- $b"; readelf -d "$BIN/$b" | grep NEEDED; done
+  echo
+  echo "## AUDIT-02: Blood -> Blood under env -i"
+  local topic="audit-$(date +%s)"
+  echo "env -i PATH=\$HOME/.local/bin:/usr/bin:/bin HOME=\$HOME DDS_DOMAIN_ID=37 DDS_TOPIC_NAME=$topic DDS_PUB_COUNT=10 DDS_ADDRESS=10.255.255.254"
+  ( env -i PATH="$HOME/.local/bin:/usr/bin:/bin" HOME="$HOME" DDS_DOMAIN_ID=37 DDS_TOPIC_NAME="$topic" DDS_PUB_COUNT=10 \
+           DDS_ADDRESS=10.255.255.254 DDS_PARTICIPANT_INDEX=7 timeout 60 "$BIN/blood_interop_sub" > "$BIN/m2_sub.out" 2>&1 ) &
+  local sp=$!
+  sleep 1
+  ( env -i PATH="$HOME/.local/bin:/usr/bin:/bin" HOME="$HOME" DDS_DOMAIN_ID=37 DDS_TOPIC_NAME="$topic" DDS_PUB_COUNT=10 \
+           DDS_ADDRESS=10.255.255.254 DDS_PARTICIPANT_INDEX=8 timeout 60 "$BIN/blood_interop_pub" > "$BIN/m2_pub.out" 2>&1 ); echo "publisher exit=$?"
+  wait "$sp"; echo "subscriber exit=$?"
+  grep -E "^OK|^TIMEOUT|^MISMATCH" "$BIN/m2_pub.out" "$BIN/m2_sub.out"
+  rm -f "$BIN/m2_sub.out" "$BIN/m2_pub.out"
+  echo
+  echo "## by comparison: the third-party DDS the Rust examples link"
+  load_lab
+  echo "\$ ldd interop_pub | grep ddsc"; ldd "$BLOODDDS_LAB_EXAMPLES/interop_pub" | grep ddsc
+}
+
+# A clean consumer adds blood-dds from GitHub by tag — which resolves blood-cdr, blood-rtps and
+# blood-udp from GitHub too — and runs the program below: two participants on the loopback that
+# find each other, match a typed writer with a typed reader and exchange two samples. The
+# consumer lives here, in this script, so that no program ships inside a library package. The
+# GitHub metadata and the blood.so form are recorded at the top of the log from the Windows side.
+publish() {
+  echo "# M2 publication — consumer check from GitHub — generated $(stamp)"
+  dir="$HOME/blooddds-lab/consumer-check-m2"
+  rm -rf "$dir" && mkdir -p "$dir" && cd "$dir" || exit 1
+  printf 'Package {\n    name: "consumer_check"\n    version: "0.0.0"\n    entry: "consumer_check.main"\n}\n' > package.blood
+  cat > main.blood <<'BLOOD'
+// Minimal consumer of the published packages, added from GitHub: a type with its encoder
+// and decoder, two participants on the loopback, a typed exchange, and one line of verdict.
+namespace consumer_check
+
+pub struct Reading {
+    pub sensor: i32
+    pub text: str
+}
+
+fn reading_decode(bytes: Vec<u8>) -> Result<Reading, blood_cdr.Error> {
+    try {
+        let r = blood_cdr.Reader.new(bytes)?
+        let sensor = r.read_i32()?
+        let text = r.read_string(64)?
+        Reading { sensor, text }
+    }
+}
+
+impl blood_dds.TypeSupport for Reading {
+    fn type_name() -> str {
+        "Reading"
+    }
+    fn encode(value: Reading) -> Result<Vec<u8>, str> {
+        let w = blood_cdr.Writer.new(.LittleEndian)
+        w.write_i32(value.sensor)
+        let written: Result<Vec<u8>, blood_cdr.Error> = try {
+            w.write_string(value.text, 64)?
+            w.into_vec()
+        }
+        blood_dds.or_cdr_text(move written)
+    }
+    fn decode(bytes: Vec<u8>) -> Result<Reading, str> {
+        blood_dds.or_cdr_text(move reading_decode(bytes))
+    }
+}
+
+fn open(index: u32) -> Result<blood_dds.DomainParticipant, str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let opts = blood_dds.Options { domain: 0, address: std.sys.Ipv4Addr.LOCALHOST, first_index: index, lease_s: 20, announce_every_ns: 100000000, heartbeat_every_ns: 200000000 }
+    let no_peers: Vec<blood_rtps.Locator> = []
+    blood_dds.DomainParticipant.open(opts, move no_peers)
+}
+
+fn pump(mut p: blood_dds.DomainParticipant, ms: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio } {
+    let rounds = ms / 20
+    let i: u64 = 0
+    while i < rounds {
+        match blood_dds.DomainParticipant.poll(mut p, .Some(20_000_000)) {
+            .Ok(_) => (),
+            .Err(m) => std.sys.Stdio.eprintln("consumer_check: poll: $m"),
+        }
+        i += 1
+    }
+}
+
+fn qos() -> blood_dds.Qos {
+    blood_dds.Qos { reliable: true, transient_local: false, depth: 8 }
+}
+
+pub fn main() -> u8 needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio } {
+    // the port mapping the library resolved from GitHub: CycloneDDS's user port in domain 37
+    let user_port: Result<u16, blood_rtps.Error> = try { blood_rtps.PortMapping.user_unicast_port(blood_rtps.DEFAULT_PORT_MAPPING, 37, 0)? }
+    let a = match open(20) {
+        .Ok(p) => p,
+        .Err(m) => {
+            std.sys.Stdio.eprintln("consumer_check: cannot open: $m")
+            return 1u8
+        },
+    }
+    defer blood_dds.DomainParticipant.close(move a)
+    let b = match open(21) {
+        .Ok(p) => p,
+        .Err(m) => {
+            std.sys.Stdio.eprintln("consumer_check: cannot open: $m")
+            return 1u8
+        },
+    }
+    defer blood_dds.DomainParticipant.close(move b)
+    let b_meta = b.core.metatraffic
+    a.core.peers.push(b_meta)
+    let a_meta = a.core.metatraffic
+    b.core.peers.push(a_meta)
+    let publisher = blood_dds.DomainParticipant.create_publisher(a)
+    let writer = match blood_dds.Publisher.create_writer<consumer_check.Reading>(publisher, mut a, move blood_dds.Topic.new<consumer_check.Reading>(move "readings"), qos()) {
+        .Ok(w) => w,
+        .Err(m) => {
+            std.sys.Stdio.eprintln("consumer_check: cannot create: $m")
+            return 1u8
+        },
+    }
+    let subscriber = blood_dds.DomainParticipant.create_subscriber(b)
+    let reader = match blood_dds.Subscriber.create_reader<consumer_check.Reading>(subscriber, mut b, move blood_dds.Topic.new<consumer_check.Reading>(move "readings"), qos()) {
+        .Ok(r) => r,
+        .Err(m) => {
+            std.sys.Stdio.eprintln("consumer_check: cannot create: $m")
+            return 1u8
+        },
+    }
+    // one thread, two participants: each wait pumps only its own, so the handshake is done first
+    pump(mut a, 100)
+    pump(mut b, 200)
+    if !blood_dds.DomainParticipant.wait_for_writer(mut a, writer, 3_000_000_000) {
+        std.sys.Stdio.eprintln("consumer_check: no reader matched")
+        return 1u8
+    }
+    if !blood_dds.DomainParticipant.wait_for_reader(mut b, reader, 3_000_000_000) {
+        std.sys.Stdio.eprintln("consumer_check: no writer matched")
+        return 1u8
+    }
+    match blood_dds.DomainParticipant.write(mut a, writer, consumer_check.Reading { sensor: 7, text: "warm" }) {
+        .Ok(_) => (),
+        .Err(m) => {
+            std.sys.Stdio.eprintln("consumer_check: cannot write: $m")
+            return 1u8
+        },
+    }
+    match blood_dds.DomainParticipant.write(mut a, writer, consumer_check.Reading { sensor: 8, text: "warmer" }) {
+        .Ok(_) => (),
+        .Err(m) => {
+            std.sys.Stdio.eprintln("consumer_check: cannot write: $m")
+            return 1u8
+        },
+    }
+    pump(mut b, 200)
+    let samples = blood_dds.DomainParticipant.take<consumer_check.Reading>(mut b, reader)
+    let got: u64 = 0
+    match samples {
+        .Ok(list) => for s in move list {
+            let r = s.data
+            got += 1
+            std.sys.Stdio.eprintln("consumer_check: #${r.sensor} ${r.text}")
+        },
+        .Err(m) => std.sys.Stdio.eprintln("consumer_check: cannot take: $m"),
+    }
+    match user_port {
+        .Ok(port) => std.sys.Stdio.eprintln("consumer_check: typed samples=${got} user port of domain 37 index 0=${port} versions cdr=${blood_cdr.PADDING_MASK} rtps=${blood_rtps.PROTOCOL_VERSION.major}.${blood_rtps.PROTOCOL_VERSION.minor}"),
+        .Err(_) => std.sys.Stdio.eprintln("consumer_check: typed samples=${got} (port mapping failed)"),
+    }
+    if got == 2 {
+        0u8
+    } else {
+        1u8
+    }
+}
+BLOOD
+    run blood pkg add github:mzet97/blood-dds@v0.1.0 --name blood_dds --caps .Net,.Clock
+    run blood pkg add github:mzet97/blood-rtps@v0.2.0 --name blood_rtps
+    run blood pkg add github:mzet97/blood-cdr@v0.1.1 --name blood_cdr
+    # `blood pkg add` names blood_rtps (its Guid and Locator are in the API) and prints the one
+    # Grant the lock needs: blood_udp is a transitive dependency that uses host services. The
+    # Grant goes into package.blood — the language's capability model, in the consumer.
+    sed -i 's/^}$/    grants: [\n        Grant { via: ["blood_dds", "blood_udp"], caps: [.Clock, .Net] }\n    ]\n}/' package.blood
+    run blood pkg lock
+    echo "--- package.blood"; cat package.blood
+    echo "--- package.lock"; cat package.lock
+    run blood check
+    run blood lint
+    run blood build consumer_check.main -o "$BIN/consumer_check_m2"
+    run "$BIN/consumer_check_m2"
+}
+
 case "${1:-}" in
   gate) gate > "$OUT/m2-gate.log" ;;
   lab) lab > "$OUT/m2-lab.log" ;;
+  audit) audit > "$OUT/m2-audit.log" ;;
+  publish) publish > "$OUT/m2-publish.log" ;;
   case-a) case_a > "$OUT/m2-case-a.log" ;;
   build) build_blood > "$OUT/m2-build.log" ;;
   case-b) case_b > "$OUT/m2-case-b.log" ;;
@@ -325,6 +550,6 @@ case "${1:-}" in
   case-d) case_d > "$OUT/m2-case-d.log" ;;
   case-e) case_e > "$OUT/m2-case-e.log" ;;
   case-f) case_f > "$OUT/m2-case-f.log" ;;
-  *) echo "targets: gate | lab | build | case-a | case-b | case-c | case-d | case-e | case-f" >&2; exit 2 ;;
+  *) echo "targets: gate | audit | lab | build | publish | case-a | case-b | case-c | case-d | case-e | case-f" >&2; exit 2 ;;
 esac
 echo "written to $OUT"

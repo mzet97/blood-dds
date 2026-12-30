@@ -91,7 +91,7 @@ fn emit(p: Participant, pendings: Vec<Pending>) -> Vec<Datagram> {
 
 /// The participant a locator belongs to, by the locators it announced; the unknown
 /// destination when no known participant announced it. Every message starts with this
-/// name (§ 8.3.5.3): a peer routes an ACKNACK or a HEARTBEAT by it, and drops what was
+/// name (§ 8.3.8.8): a peer routes an ACKNACK or a HEARTBEAT by it, and drops what was
 /// addressed to another.
 fn destination_prefix(p: Participant, to: blood_rtps.Locator) -> blood_rtps.GuidPrefix {
     for r in p.remotes {

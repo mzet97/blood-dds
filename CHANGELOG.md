@@ -4,9 +4,14 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [SemVer](https://semver.org/).
 
-## [Unreleased]
+## [0.1.0] - 2026-12-30
 
-### Added (M2, in progress)
+The first release: DDSI-RTPS 2.5 over UDP/IPv4 with SPDP and SEDP by unicast, a typed API,
+and the interoperability with CycloneDDS of the matrix (docs/interop.md).
+
+[0.1.0]: https://github.com/mzet97/blood-dds/releases/tag/v0.1.0
+
+### Added (M2)
 - QoS (`qos.blood`): `Qos { reliable, transient_local, depth }` with `best_effort`,
   `reliable`, `transient_local`, `with_depth` and `compatible(offered, requested)`, whose
   error names the policy that does not fit.
@@ -47,16 +52,59 @@ All notable changes to this project are documented here. The format follows
   KEEP_LAST depth and repair in the middle, QoS mismatch, duplicate, one writer two readers.
 - `docs/evidence/run-m2.sh` with the M2 gate of the four packages (`m2-gate.log`), the
   CycloneDDS laboratory (`m2-lab.log`: clone, library, loopback routes, the `tshark` attempt)
-  and the control of the interop matrix (`m2-case-a.log`).
-- `docs/environment.md`: loopback routing in WSL2 mirrored mode (ENV-20), the language facts
-  observed in M2.
+  and the interop matrix — the control (`m2-case-a.log`), Blood → Blood (`m2-case-b.log`),
+  Rust → Blood (`m2-case-c.log`), Blood → Rust (`m2-case-d.log`), what must not match and a
+  control (`m2-case-e.log`), a restarted peer (`m2-case-f.log`) — and the independence audit
+  (`m2-audit.log`).
+- The interoperability examples of the contract (§ 7.1), `examples/interop_pub.blood` and
+  `examples/interop_sub.blood` over `interop.blood`: `DDS_DOMAIN_ID`, `DDS_TOPIC_NAME`,
+  `DDS_PUB_COUNT`, and the variables of the laboratory — `DDS_ADDRESS`, `DDS_PARTICIPANT_INDEX`,
+  `DDS_RELIABILITY`, `DDS_PEER`, `DDS_LEASE_S`, `DDS_TRACE`, and per side `DDS_MATCH_MS`,
+  `DDS_INTERVAL_MS`, `DDS_SETTLE_MS`, `DDS_FIRST_ID`, `DDS_NO_MARKER`, `DDS_TYPE` for the
+  publisher, `DDS_TIMEOUT_MS`, `DDS_ALLOW_RESTART` for the subscriber. The subscriber checks
+  what the Rust one checks — the count, the ids in order, `value == id * 10`, `text == "hello"`,
+  no duplicates, the marker — and decodes every sample as the type. `examples/types.blood`
+  gains `OtherMessage`: the same octets under another type name.
+- `Participant.last_refusal` and `Participant.last_sedp`: what the participant refused, and
+  the last SEDP sample it received, for a trace.
+- `docs/environment.md`: loopback routing in WSL2 mirrored mode (ENV-20), the `tshark` permission
+  (ENV-21), the participant index CycloneDDS takes (ENV-22), datagram reordering on loopback
+  (ENV-23), and the language facts observed in M2.
+
+### Fixed (M2) — found against CycloneDDS 0.11 in the laboratory
+- The SPDP and SEDP payloads are encapsulated as `PL_CDR_LE` (0x0003, § 10.2.1), not as the
+  plain `CDR_LE`: CycloneDDS refuses the latter before reading the list. The reader takes
+  `PL_CDR_BE` and the plain identifiers too.
+- Every datagram starts with INFO_DST naming the participant it goes to (§ 8.3.8.8), or the
+  unknown prefix for an announcement; without it CycloneDDS answers an ACKNACK with "not a
+  connection". A datagram whose INFO_DST names another participant is ignored.
+- `ReliabilityQosPolicy.kind` on the wire is BEST_EFFORT 1 and RELIABLE 2 (RTPS 2.5 § 9.3.2.1,
+  and footnote 3 of Table 9.18) — not the 0 and 1 of the API. CycloneDDS read our RELIABLE as
+  BEST_EFFORT, and we read its writer — which announces nothing when its QoS are the default —
+  as BEST_EFFORT: no match. A policy left out now has the default of its kind of endpoint (a
+  writer RELIABLE, a reader BEST_EFFORT), and a kind that is not on the wire is refused by name.
+- A test on real loopback sockets placed its samples in arrival order; UDP on the mirrored
+  network of WSL2 does reorder datagrams, so each sample is now placed by its own number.
+- The examples pass `blood lint` with no finding: `take_sample` of the subscriber is a `priv fn`
+  (two boolean flags are not public API), and the test-only helpers of `examples/types.blood`
+  gave way to direct calls of the trait's functions.
 
 ### Changed
 - The core's byte sample is `RawSample` (`writer`, `sn`, `payload`, `kind`); the name `Sample`
   now belongs to the typed API's `Sample<T>` (`data`, `info`).
-- `blood_rtps` pin moved to 0.2.0 (`b40d3c6`): reliability as pure transitions, a late reader
-  that starts after the history began (`reader_starts_from`), and samples that keep the kind of
-  their change (`Sample.kind`, `on_change`, `write_change`, `STATUS_INFO` in a `DATA`).
+- `blood_dds` depends on the published packages by tag — `blood_cdr` v0.1.1 (`f8ea2f4`),
+  `blood_rtps` v0.2.0 (`6a8a6c7`) and `blood_udp` v0.2.0 (`bebf8b2`), from
+  `https://github.com/mzet97/…` — so the release is consumable from GitHub by anyone; before,
+  the dependencies were the sibling repositories through `file://` sources.
+- `blood_rtps` moved from 0.1.0 to 0.2.0: reliability as pure transitions, a late reader
+  that starts after the history began (`reader_starts_from`), samples that keep the kind of
+  their change (`Sample.kind`, `on_change`, `write_change`, `STATUS_INFO` in a `DATA`), and an
+  ACKNACK whose bitmap asks for the numbers the reader lacks. Its user ports are those of
+  Tables 9.15 and 9.16 — as at 0.1.0 (a commit of that repository exchanged d2 and d3 on a
+  misdiagnosis during this work; it was undone before the tag, and the matrix passes with the
+  clauses' mapping).
+- `blood_cdr` moved from 0.1.0 to 0.1.1 (`f8ea2f4`): the padding count in the encapsulation
+  options is read (XTypes 1.3 § 7.6.3.1.2), which every sample of CycloneDDS carries.
 - `docs/conformance.md`: the SPDP and SEDP clauses cited as RTPS 2.5 §§ 8.5.3 and 8.5.4 (they
   were cited as §§ 10.3 and 10.4, which are the serialized-payload sections).
 
@@ -75,10 +123,8 @@ All notable changes to this project are documented here. The format follows
   over a real loopback socket, seeded samples in both byte orders.
 - Documents: `docs/evidence/` with the M1 gate, the two-process exchange, the independence
   audit and the publication record, all reproducible with `run-m1.sh`.
-
-### Changed
-- `blood_dds` depends on the published `blood_cdr`, `blood_rtps` and `blood_udp` 0.1.0 (commit
-  pins in `package.lock`) and grants `blood_udp` the host capabilities it needs
+- `blood_dds` depends on the published `blood_cdr`, `blood_rtps` and `blood_udp` (commit pins
+  in `package.lock`) and grants `blood_udp` the host capabilities it needs
   (`caps: [.Net, .Clock]`).
 
 ## [0.0.0] — M0

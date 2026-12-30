@@ -30,7 +30,7 @@ struct Progress {
 
 /// Checks one decoded sample against the contract; the marker ends the run. `previous_gone` is
 /// true when the participant of the writer so far is no longer known.
-fn take_sample(mut s: Progress, sample: blood_dds.Sample<blood_dds_examples.types.TestMessage>, allow_restart: bool, previous_gone: bool, expired: u64) needs { std.sys.Stdio } fails { std.sys.IoError } {
+priv fn take_sample(mut s: Progress, sample: blood_dds.Sample<blood_dds_examples.types.TestMessage>, allow_restart: bool, previous_gone: bool, expired: u64) needs { std.sys.Stdio } fails { std.sys.IoError } {
     let from = sample.info.publication_handle
     match s.writer {
         .None => {
@@ -110,6 +110,8 @@ fn run() -> u8 needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, 
     blood_dds_examples.interop.say("interop_sub: domain ${cfg.domain} topic \"${cfg.topic}\" type ${blood_dds_examples.types.INTEROP_TYPE_NAME} waiting for ${cfg.count} samples and the marker")?
     let deadline = std.sys.Clock.now() + timeout_ms * 1000000
     let s = Progress { ids: [], writer: .None, duplicates: 0, rejections: [], marker: false, restarts: 0 }
+    let last_refusal: str = ""
+    let last_sedp: str = ""
     let over = false
     while !over {
         // Known before the samples are taken: whether the writer so far is still there.
@@ -140,11 +142,16 @@ fn run() -> u8 needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, 
                 },
             }
             if blood_dds_examples.interop.tracing() {
-                if blood_dds_examples.interop.refusal(p).len() > 0 {
-                    blood_dds_examples.interop.complain("interop_sub", "last sedp: ${blood_dds_examples.interop.last_sedp(p)}")
+                // The refusal and the last SEDP sample are printed when they change, not every tick.
+                let refused = blood_dds_examples.interop.refusal(p)
+                if refused.len() > 0 && refused != last_refusal {
+                    blood_dds_examples.interop.complain("interop_sub", "refused: $refused")
+                    last_refusal = refused
                 }
-                if blood_dds_examples.interop.last_sedp(p).len() > 0 {
-                    blood_dds_examples.interop.complain("interop_sub", "last sedp: ${blood_dds_examples.interop.last_sedp(p)}")
+                let sedp = blood_dds_examples.interop.last_sedp(p)
+                if sedp.len() > 0 && sedp != last_sedp {
+                    blood_dds_examples.interop.complain("interop_sub", "last sedp: $sedp")
+                    last_sedp = sedp
                 }
                 blood_dds_examples.interop.complain("interop_sub", blood_dds_examples.interop.counters(p, blood_dds.Participant.matched(p.core, reader.guid)))
             }

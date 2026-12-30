@@ -63,6 +63,11 @@ version already on `PATH`, no download happens (`BLOOD_TOOLCHAIN_AUTO=1` only si
   `blood pkg lock` pins the commit; `blood pkg update <name>` moves the pin after a commit in the
   library repository. `file://` sources need no credential; `github:` sources of public
   repositories clone anonymously (a private or missing repository asks for credentials).
+- **A tagged release declares its dependencies by tag instead**: `.Git { url: "https://github.com/mzet97/<repo>.git", tag: "vX.Y.Z" }`,
+  written by hand in `package.blood` (or by `blood pkg add github:mzet97/<repo>@vX.Y.Z --name <package>`),
+  and `blood pkg lock` resolves the tags from GitHub. `blood-dds@v0.1.0` does so for
+  `blood-cdr@v0.1.1`, `blood-rtps@v0.2.0` and `blood-udp@v0.2.0`; a package whose manifest
+  names `file://` paths can be fetched by no one else.
 - `package.lock` records `name`, `url`, `version`, `ref`, `commit` and a `blake3:` content hash.
 - **Capability grants live in the lock.** A dependency that uses host services must be
   granted them by its consumer: `Dep { name: "blood_udp", source: …, caps: [.Net, .Clock] }`.
@@ -70,6 +75,18 @@ version already on `PATH`, no download happens (`BLOOD_TOOLCHAIN_AUTO=1` only si
   until `blood pkg lock` has written `caps: [.Clock, .Net]` into that dependency's `LockedDep`;
   `blood pkg update <name>` keeps the grant. `std.sys.Poll` is satisfied by `.Net` (or `.Fs`,
   `.Process`, `.Tty`); `Reactor.wait` also reads `std.sys.Clock`, hence `.Clock`.
+- **A transitive dependency that uses host services needs a `Grant`.** A program depending on
+  `blood_dds` alone declares `Dep { name: "blood_dds", …, caps: [.Net, .Clock] }` and, for
+  `blood_udp` below it, `grants: [Grant { via: ["blood_dds", "blood_udp"], caps: [.Clock, .Net] }]`
+  — the line `blood pkg add` prints ("authority approval required (no files modified)").
+  Without it `blood pkg lock` refuses the tree. A direct dependency cannot also have a `Grant`.
+- **A fetched package's transitive dependencies may not use `file://` URLs**: "`blood_cdr` of
+  `blood_dds` uses local Git URL … only direct root dependencies may use local paths or file://
+  URLs (use an https:// URL, or set `BLOOD_PKG_ALLOW_LOCAL=1` for local testing)". A release
+  therefore declares its dependencies by GitHub tag (above).
+- **A reference to a package that is not declared is refused** (`undeclared_dep`): a program
+  that names `blood_rtps.Guid` or `blood_cdr.Error` declares those packages, even through
+  `blood_dds`.
 - `blood build` takes the entry as a positional argument: `blood build <ns>.main -o <out>
   [--release]` (`--entry` is not a flag).
 - From GitHub, the published form is what a consumer writes:
@@ -278,6 +295,58 @@ local 192.168.1.11 dev lo table local src 192.168.1.11
 - `tshark -i lo` needs a capture permission this user does not have (`You do not have permission
   to capture on device "lo"`); the owner's fix is in `docs/interop.md` (ENV-21).
 
+### The ports CycloneDDS computes (M2, from its pinned source)
+
+`src/core/ddsi/src/ddsi_portmapping.c` of the `cyclonedds-src` 1.0.3 tree, read-only:
+
+```c
+    case DDSI_PORT_MULTI_DISC:  off = map->d0; ppidx = 0;                     break;
+    case DDSI_PORT_MULTI_DATA:  off = map->d2; ppidx = 0;                     break;
+    case DDSI_PORT_UNI_DISC:
+      if (participant_index == DDSI_PARTICIPANT_INDEX_NONE) { *port = DDSI_TRAN_RANDOM_PORT_NUMBER; return true; }
+      off = map->d1; ppidx = (uint32_t) participant_index;                    break;
+    case DDSI_PORT_UNI_DATA:
+      if (participant_index == DDSI_PARTICIPANT_INDEX_NONE) { *port = DDSI_TRAN_RANDOM_PORT_NUMBER; return true; }
+      off = map->d3; ppidx = (uint32_t) participant_index;                    break;
+  ...
+  const uint64_t a = (uint64_t) map->dg * domain_id;
+  const uint64_t b = map->base + (uint64_t) map->pg * ppidx + off;
+```
+
+with `ports.base 7400, dg 250, pg 2, d1 10, d2 1, d3 11` (`defconfig.c`). This is the mapping of
+RTPS 2.5 Tables 9.15 and 9.16 — user unicast `d3 + pg × index`, user multicast `d2` — and the
+one `blood_rtps` implements (`ports.blood`); in domain 37, index 0 listens on 16660 for
+metatraffic and 16661 for user data.
+
+- **ENV-22 — the participant index "none".** With multicast available and no index configured,
+  CycloneDDS answers `DDSI_TRAN_RANDOM_PORT_NUMBER` for both unicast ports: the transport picks
+  them, and no other implementation can compute where it listens. The laboratory's
+  configurations with CycloneDDS set `<ParticipantIndex>0</ParticipantIndex>` and a `<Peers>`
+  entry pointing at the Blood subscriber's metatraffic port (`docs/interop.md`).
+
+### Arrival order at a burst (M2, ENV-23)
+
+The kernel measurement under "Loopback ordering" found no inversion within one sending socket
+over 3 to 100 datagrams sent with a `sleep` between measurements. A test of `blood_dds`
+(`dds_tests.blood`) sends **ten datagrams back to back** from one socket — five samples of a
+type and five of another, alternating — to one receiver on `127.0.0.1` and asserted the arrival
+order; between two runs of the same gate it failed on that order. No measurement was kept of
+the permutation seen; the fact recorded is the one the test now encodes: **the loopback of this
+WSL2 in mirrored mode gives no arrival order, not within one sending socket at a burst.** The
+test places each sample by its own sequence number and checks, per writer, the numbers 1..5
+with the sample each number carries. Nothing in the suite asserts an arrival order any more
+(ENV-18 is the slower-rate observation and stays as written).
+
+### The normative text
+
+The RTPS clause and table numbers of these documents were read in the OMG specification, not
+from memory. `curl -sSL -A Mozilla/5.0 -o rtps25.pdf https://www.omg.org/spec/DDSI-RTPS/2.5/PDF`
+fetches a 7,068,231-octet PDF (206 pages, `CreationDate Fri Jul 1 21:50:56 2022`); `pdftotext
+-layout` gives the text. Two numbers written from memory before that were wrong and are
+corrected in the code and the documents: `AckNack` is § 8.3.8.1 (not 8.3.8.4, which is `Gap`),
+`InfoDestination` is § 8.3.8.8 (not 8.3.5.3, which is `ProtocolVersion`), and the user ports are
+in Table 9.16 (there is no "Table 9.8").
+
 ## Language facts observed in M1 (Blood 0.0.26)
 
 Each item below cost a failed `blood check` or a probe; the probes were scratch packages and
@@ -445,6 +514,36 @@ Facts added while writing the participant (M2, continued):
   the other never answers while the first waits — a test pumps both, or performs the handshake
   first (`a` polls once, `b` a few times) so that the answer is already waiting in the socket.
 
+Facts added while making the two implementations meet (M2, continued):
+
+- **`let mut` is gone:** "locals are mutable until borrowed" — `let out = …` followed by
+  `out.insert(…)`; the old spelling is refused as removed syntax.
+- **Lint `while_push_grow`:** a loop that pushes a fixed number of times is a `Vec.filled<T>(n,
+  move value)`; the count of a filled `Vec` is a `u64`.
+- **`std.text.join(Vec<str>, str) -> str`** joins a list of strings with a separator; a `Vec`
+  has no `join` of its own.
+- **A raising call cannot be `match`ed and cannot be `?`ed by a helper that does not raise:**
+  `say()` fails with `IoError`, so a function that prints in a `match` arm declares `fails {
+  std.sys.IoError }` itself and the call takes `?` — which includes the last expression.
+- **A generic function over one bound carries the typed handles:** `fn await_reader<T:
+  blood_dds.TypeSupport>(mut p: DomainParticipant, writer: DataWriter<T>, …)` is accepted; a
+  trait's static function is `T.type_name()` inside such a helper and `TestMessage.type_name()`
+  on a concrete type of the namespace.
+- **An empty `[]` in a `match` arm needs a type:** `Vec.new<u8>()`, not `[]`.
+- **A test filter is the bare name:** `blood test "blood_dds.a typed writer …"` is an unknown
+  target for the tests of `blood_dds`; the name alone runs it.
+- **A bare `fn` is public API to the linter:** `bool_param_flag` on a function with two boolean
+  parameters (fixed with `priv fn` on a same-namespace helper), `unwired_export` on a public
+  function that only tests reach. The gate runs `blood lint` in `examples/` too.
+- **The built binaries run under `env -i`:** with only `PATH`, `HOME` and the contract's
+  variables, publisher and subscriber exchange ten samples — no runtime library of the
+  compiler, nothing but `libc.so.6` (AUDIT-02).
+- **From this harness, `$` is expanded by Git Bash before `wsl.exe` sees it:** a loop over
+  `"$m"` ran the same default mode seven times; write the commands out, or put them in a script
+  under `~/blooddds-lab/`. `/tmp` of the distro does not survive between invocations.
+- **A commit message with an em dash is stored as UTF-8**; the console shows mojibake for it
+  only after `wsl.exe` has run in the same terminal (`git log --format=%B | od -c` to check).
+
 ## Build performance on `/mnt/d` (drvfs)
 
 `blood check && blood lint && blood test && blood build` per package took 1.6–2.3 s on the
@@ -465,6 +564,7 @@ done
 Run each probe under `timeout` the first time on a new platform: a blocking receive with nothing
 to read never returns. The M1 gate, the two-process exchange, the independence audit and the
 clean-consumer check are reproduced by `bash docs/evidence/run-m1.sh [gate|loopback|audit|publish]`
-(see the script for what each one records). The CycloneDDS laboratory (configuration files,
-clone, routes, `tshark` attempt) and the control of the interop matrix are reproduced by
-`bash docs/evidence/run-m2.sh lab` and `bash docs/evidence/run-m2.sh case-a`.
+(see the script for what each one records). The M2 gate of the four packages, the CycloneDDS
+laboratory, the interop matrix and its audit are reproduced by `bash docs/evidence/run-m2.sh
+[gate|lab|build|audit|case-a|case-b|case-c|case-d|case-e|case-f|publish]`. The normative text is
+fetched as described above.

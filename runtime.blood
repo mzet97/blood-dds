@@ -38,8 +38,8 @@ pub linear struct DomainParticipant {
 }
 
 /// The GUID prefix of a participant: the first twelve octets of the MD5 of its opening time,
-/// index and address — distinct for every participant of a host, which is all § 9.3.1.6 asks
-/// of a prefix.
+/// index and address. A `GuidPrefix_t` is twelve octets (§ 9.3.1.1) and has to differ from one
+/// participant to the next; this one does.
 fn fresh_prefix(now_ns: u64, index: u32, octets: [u8; 4]) -> blood_rtps.GuidPrefix {
     let seed: Vec<u8> = []
     seed.push_u32_le((now_ns & 0xffffffff).to_u32())

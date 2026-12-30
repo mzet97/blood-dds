@@ -166,19 +166,18 @@ fn decode_other(payload: [u8]) -> Result<OtherMessage, blood_cdr.Error> {
 }
 
 test "the two interop types share their octets and differ in name" {
-    assert name_of<blood_dds_examples.types.TestMessage>() != name_of<blood_dds_examples.types.OtherMessage>()
-    assert name_of<blood_dds_examples.types.OtherMessage>() == "OtherTestMessage"
-    assert name_of<blood_dds_examples.types.TestMessage>() == "InteropTestMessage"
-    let t = blood_dds_examples.types.TestMessage { id: 3, value: 30, text: "hello" }
-    let o = blood_dds_examples.types.OtherMessage { id: 3, value: 30, text: "hello" }
-    let te = match encode_of(t) {
+    assert TestMessage.type_name() == "InteropTestMessage"
+    assert OtherMessage.type_name() == "OtherTestMessage"
+    let t = TestMessage { id: 3, value: 30, text: "hello" }
+    let o = OtherMessage { id: 3, value: 30, text: "hello" }
+    let te = match TestMessage.encode(t) {
         .Ok(b) => b,
         .Err(_) => {
             assert false
             Vec.new<u8>()
         },
     }
-    let oe = match encode_of(o) {
+    let oe = match OtherMessage.encode(o) {
         .Ok(b) => b,
         .Err(_) => {
             assert false
@@ -186,20 +185,8 @@ test "the two interop types share their octets and differ in name" {
         },
     }
     assert std.bytes.eq(te, oe) && te.len() == 22
-    match decode_of<blood_dds_examples.types.OtherMessage>(oe) {
+    match OtherMessage.decode(oe) {
         .Ok(back) => assert back.id == 3 && back.value == 30 && back.text == "hello",
         .Err(_) => assert false,
     }
-}
-
-fn name_of<T: blood_dds.TypeSupport>() -> str {
-    T.type_name()
-}
-
-fn encode_of<T: blood_dds.TypeSupport>(value: T) -> Result<Vec<u8>, str> {
-    T.encode(value)
-}
-
-fn decode_of<T: blood_dds.TypeSupport>(bytes: Vec<u8>) -> Result<T, str> {
-    T.decode(bytes)
 }
