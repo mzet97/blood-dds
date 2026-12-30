@@ -1,0 +1,291 @@
+namespace blood_dds
+
+// The participant on real sockets: the adapter that performs what the pure transitions ask
+// for (RTPS 2.5 § 8.4.2.1). It owns two UDP sockets — the metatraffic port and the user port of
+// its domain and participant index (§ 9.6.2.3) — one Poll with timers, and a receive buffer
+// sized to the largest datagram. Every protocol decision stays in the pure core.
+
+/// How a participant is opened on this host.
+@derive(Copy)
+pub struct Options {
+    pub domain: u32
+    /// The address bound and announced in the locators.
+    pub address: std.sys.Ipv4Addr
+    /// The first participant index to try; the next ones follow while the ports are taken.
+    pub first_index: u32
+    pub lease_s: u32
+    pub announce_every_ns: u64
+    pub heartbeat_every_ns: u64
+}
+
+/// How many participant indexes are tried before the ports are declared taken.
+pub const INDEX_TRIES: u32 = 10
+
+/// Domain 0 on the loopback address, index 0, a lease of 20 seconds announced every 3 and
+/// HEARTBEATs every second.
+pub fn Options.defaults() -> Options {
+    Options { domain: 0, address: std.sys.Ipv4Addr.LOCALHOST, first_index: 0, lease_s: 20, announce_every_ns: 3000000000, heartbeat_every_ns: 1000000000 }
+}
+
+/// A participant bound to real sockets. Linear: it owns its sockets and its Poll, and `close`
+/// releases them once.
+pub linear struct DomainParticipant {
+    pub core: Participant
+    meta: std.os.Fd
+    user: std.os.Fd
+    reactor: blood_udp.Reactor
+    buf: std.bytes.Bytes
+}
+
+/// The GUID prefix of a participant: the first twelve octets of the MD5 of its opening time,
+/// index and address — distinct for every participant of a host, which is all § 9.3.1.6 asks
+/// of a prefix.
+fn fresh_prefix(now_ns: u64, index: u32, octets: [u8; 4]) -> blood_rtps.GuidPrefix {
+    let seed: Vec<u8> = []
+    seed.push_u32_le((now_ns & 0xffffffff).to_u32())
+    seed.push_u32_le((now_ns >> 32).to_u32())
+    seed.push_u32_le(index)
+    seed.push_bytes(octets)
+    let d = std.crypto.md5(seed.view_of())
+    blood_rtps.GuidPrefix.of([d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7], d[8], d[9], d[10], d[11]])
+}
+
+/// Opens a participant: the first index whose two ports bind on the address, both sockets
+/// non-blocking and watched by one Poll, the announcement due now. `peers` are unicast
+/// destinations for the announcement besides every known participant; the participant keeps
+/// them.
+pub fn DomainParticipant.open(opts: Options, move peers: Vec<blood_rtps.Locator>) -> Result<DomainParticipant, str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    let octets = opts.address.octets()
+    let mapping = blood_rtps.DEFAULT_PORT_MAPPING
+    let attempt = 0
+    while attempt < INDEX_TRIES {
+        let index = opts.first_index + attempt
+        let meta_port = match try { blood_rtps.PortMapping.spdp_unicast_port(mapping, opts.domain, index)? } {
+            .Ok(p) => p,
+            .Err(_) => return .Err("domain or participant index gives a metatraffic port above 65535"),
+        }
+        let user_port = match try { blood_rtps.PortMapping.user_unicast_port(mapping, opts.domain, index)? } {
+            .Ok(p) => p,
+            .Err(_) => return .Err("domain or participant index gives a user port above 65535"),
+        }
+        let bound_meta: Result<std.os.Fd, std.sys.IoError> = try std.sys.bind_udp(std.sys.SocketAddr.v4(opts.address, meta_port))
+        match bound_meta {
+            .Ok(m) => {
+                let bound_user: Result<std.os.Fd, std.sys.IoError> = try std.sys.bind_udp(std.sys.SocketAddr.v4(opts.address, user_port))
+                match bound_user {
+                    .Ok(u) => return settle(opts, index, octets, now, move m, move u, move peers),
+                    .Err(e) => std.sys.Net.close_quiet(move m),
+                }
+            },
+            .Err(e) => (),
+        }
+        attempt += 1
+    }
+    .Err("no participant index from ${opts.first_index} binds both ports on ${std.sys.Ipv4Addr.text(opts.address)}")
+}
+
+/// With both sockets bound: the core with its first announcement due now, a Poll watching both
+/// sockets, and the participant. The sockets come in owned: a socket is closed if the rest
+/// cannot be set up, and both end in the participant.
+fn settle(opts: Options, index: u32, octets: [u8; 4], now: u64, move m: std.os.Fd, move u: std.os.Fd, move peers: Vec<blood_rtps.Locator>) -> Result<DomainParticipant, str> needs { std.sys.Net, std.sys.Poll } {
+    let cfg = Config {
+        prefix: fresh_prefix(now, index, octets),
+        domain: opts.domain,
+        participant_index: index,
+        address: octets,
+        lease_s: opts.lease_s,
+        announce_every_ns: opts.announce_every_ns,
+        heartbeat_every_ns: opts.heartbeat_every_ns,
+        now_ns: now,
+    }
+    let nonblocking: Result<(), std.sys.IoError> = try { std.sys.Net.set_nonblocking(m, true)? }
+    match nonblocking {
+        .Ok(_) => (),
+        .Err(e) => {
+            std.sys.Net.close_quiet(move m)
+            std.sys.Net.close_quiet(move u)
+            return .Err("cannot make the sockets non-blocking: $e")
+        },
+    }
+    let nonblocking_user: Result<(), std.sys.IoError> = try { std.sys.Net.set_nonblocking(u, true)? }
+    match nonblocking_user {
+        .Ok(_) => (),
+        .Err(e) => {
+            std.sys.Net.close_quiet(move m)
+            std.sys.Net.close_quiet(move u)
+            return .Err("cannot make the sockets non-blocking: $e")
+        },
+    }
+    let opened: Result<blood_udp.Reactor, std.sys.IoError> = try { blood_udp.Reactor.open()? }
+    let reactor = match opened {
+        .Ok(r) => r,
+        .Err(e) => {
+            std.sys.Net.close_quiet(move m)
+            std.sys.Net.close_quiet(move u)
+            return .Err("cannot open a Poll: $e")
+        },
+    }
+    let watched: Result<(), std.sys.IoError> = try { blood_udp.Reactor.watch(mut reactor, m, 1)? }
+    match watched {
+        .Ok(_) => (),
+        .Err(e) => {
+            blood_udp.Reactor.close(mut reactor)
+            std.sys.Net.close_quiet(move m)
+            std.sys.Net.close_quiet(move u)
+            return .Err("cannot watch the metatraffic socket: $e")
+        },
+    }
+    let watched_user: Result<(), std.sys.IoError> = try { blood_udp.Reactor.watch(mut reactor, u, 2)? }
+    match watched_user {
+        .Ok(_) => (),
+        .Err(e) => {
+            blood_udp.Reactor.close(mut reactor)
+            std.sys.Net.close_quiet(move m)
+            std.sys.Net.close_quiet(move u)
+            return .Err("cannot watch the user socket: $e")
+        },
+    }
+    let core = match Participant.new(cfg) {
+        .Ok(c) => c,
+        .Err(msg) => {
+            blood_udp.Reactor.close(mut reactor)
+            std.sys.Net.close_quiet(move m)
+            std.sys.Net.close_quiet(move u)
+            return .Err(msg)
+        },
+    }
+    core.peers.append_move(move peers)
+    .Ok(DomainParticipant { core, meta: m, user: u, reactor, buf: std.bytes.Bytes.with_capacity(65536) })
+}
+
+/// Sends datagrams from the metatraffic socket. A locator that is not UDP over IPv4 is not sent
+/// to; a send that fails is dropped — UDP reports nothing to the writer.
+pub fn DomainParticipant.send(mut p: DomainParticipant, move datagrams: Vec<Datagram>) needs { std.sys.Net } {
+    for d in move datagrams {
+        match d.to.socket_addr() {
+            .Some(dest) => {
+                let sent: Result<u64, std.sys.IoError> = try { std.sys.Net.send_to(p.meta, dest, d.bytes.view_of())? }
+                match sent {
+                    .Ok(_) => (),
+                    .Err(_) => (),
+                }
+            },
+            .None => (),
+        }
+    }
+}
+
+/// The UDP locator of a socket address; invalid for anything but IPv4.
+fn locator_of(a: std.sys.SocketAddr) -> blood_rtps.Locator {
+    let parsed: Result<std.sys.Ipv4Addr, std.Malformed> = try { std.sys.Ipv4Addr.parse(std.sys.IpAddr.text(a.ip()))? }
+    match parsed {
+        .Ok(ip) => {
+            let o = ip.octets()
+            blood_rtps.Locator.udp4(o[0], o[1], o[2], o[3], a.port().to_u32())
+        },
+        .Err(_) => blood_rtps.Locator.invalid(),
+    }
+}
+
+/// Hands every datagram in `packets` — slices of `buf`, each with its sender — to the core,
+/// sending what it answers from `fd`. Returns how many were handled.
+fn handle_packets(mut core: Participant, fd: std.os.Fd, buf: std.bytes.Bytes, packets: Vec<blood_udp.Packet>) -> u64 needs { std.sys.Net } {
+    for k in packets {
+        let bytes = buf.view_range(k.offset, k.offset + k.len).to_vec()
+        let out = core.on_datagram(bytes, locator_of(k.from))
+        for d in out {
+            match d.to.socket_addr() {
+                .Some(dest) => {
+                    let sent: Result<u64, std.sys.IoError> = try { std.sys.Net.send_to(fd, dest, d.bytes.view_of())? }
+                    match sent {
+                        .Ok(_) => (),
+                        .Err(_) => (),
+                    }
+                },
+                .None => (),
+            }
+        }
+    }
+    packets.len()
+}
+
+/// Reads both sockets — the user port, then metatraffic — until neither has anything waiting.
+fn receive(mut p: DomainParticipant) -> Result<u64, std.sys.IoError> needs { std.sys.Net } {
+    let user_packets: Vec<blood_udp.Packet> = []
+    p.buf.clear()
+    let from_user: Result<u64, std.sys.IoError> = try { blood_udp.recv_all(p.user, mut p.buf, 65507, mut user_packets)? }
+    match from_user {
+        .Ok(_) => (),
+        .Err(e) => return .Err(e),
+    }
+    let on_user = handle_packets(mut p.core, p.meta, p.buf, user_packets)
+    let meta_packets: Vec<blood_udp.Packet> = []
+    p.buf.clear()
+    let from_meta: Result<u64, std.sys.IoError> = try { blood_udp.recv_all(p.meta, mut p.buf, 65507, mut meta_packets)? }
+    match from_meta {
+        .Ok(_) => (),
+        .Err(e) => return .Err(e),
+    }
+    let on_meta = handle_packets(mut p.core, p.meta, p.buf, meta_packets)
+    .Ok(on_user + on_meta)
+}
+
+/// Waits for a datagram or the next due timer, at most `max_wait_ns`; then does what is due —
+/// the timers first (announcement, HEARTBEATs, leases), then every datagram received on either
+/// socket, with the answers. Returns how many datagrams were handled. Never waits past a due
+/// timer, so there is no busy waiting.
+pub fn DomainParticipant.poll(mut p: DomainParticipant, max_wait_ns: Option<u64>) -> Result<u64, str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    let due = if p.core.next_announce_ns < p.core.next_heartbeat_ns { p.core.next_announce_ns } else { p.core.next_heartbeat_ns }
+    let left = if due > now { due - now } else { 0 }
+    let wait: Option<u64> = match max_wait_ns {
+        .Some(m) => .Some(if left < m { left } else { m }),
+        .None => .Some(left),
+    }
+    let waited: Result<u64, std.sys.IoError> = try { blood_udp.Reactor.wait(mut p.reactor, wait)? }
+    match waited {
+        .Ok(_) => (),
+        .Err(e) => return .Err("cannot wait: $e"),
+    }
+    let out = p.core.on_timer(std.sys.Clock.now())
+    DomainParticipant.send(mut p, out)
+    match receive(mut p) {
+        .Ok(n) => .Ok(n),
+        .Err(e) => .Err("cannot receive: $e"),
+    }
+}
+
+/// Pumps the participant until `endpoint` is matched, or `timeout_ns` pass. Returns whether
+/// it is matched.
+pub fn DomainParticipant.wait_for_match(mut p: DomainParticipant, endpoint: blood_rtps.Guid, timeout_ns: u64) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let deadline = std.sys.Clock.now() + timeout_ns
+    let found = false
+    while !found {
+        if Participant.matched(p.core, endpoint) > 0 {
+            found = true
+        } else {
+            let now = std.sys.Clock.now()
+            if now >= deadline {
+                return false
+            }
+            match p.poll(.Some(deadline - now)) {
+                .Ok(_) => (),
+                .Err(m) => return false,
+            }
+        }
+    }
+    true
+}
+
+/// Releases the Poll and closes both sockets. The participant is taken apart — a linear value
+/// cannot leave a field behind — and every socket is closed exactly once.
+pub fn DomainParticipant.close(move p: DomainParticipant) needs { std.sys.Net, std.sys.Poll } {
+    match p {
+        DomainParticipant { meta, user, reactor, .. } => {
+            blood_udp.Reactor.close(mut reactor)
+            std.sys.Net.close_quiet(move meta)
+            std.sys.Net.close_quiet(move user)
+        },
+    }
+}

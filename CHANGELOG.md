@@ -22,6 +22,13 @@ All notable changes to this project are documented here. The format follows
   expiry, withdrawal), SEDP on the reliability layer (whole history to a late participant,
   repair through HEARTBEAT/ACKNACK, withdrawal through STATUS_INFO), matching by topic, type
   and QoS, user data reliable or best-effort with KEEP_LAST depth.
+- The runtime adapter (`runtime.blood`): `DomainParticipant`, a `linear struct` owning the
+  metatraffic and user sockets of the first participant index whose two ports bind (ten are
+  tried) and one `Poll` over both — `open(options, peers)`, `send`, `poll(max_wait_ns)` (timers
+  first, then both sockets), `wait_for_match(endpoint, timeout_ns)` and `close`.
+- Tests on real loopback sockets through `poll` only (3): two participants find each other,
+  match, exchange three samples and close; the index fallback when a port is taken; the
+  `wait_for_match` timeout when no peer answers.
 - Tests on the simulated network of `blood_udp` (12): discovery by unicast, lost SEDP
   announcement repaired, lost sample repaired (and not under BEST_EFFORT), late participant,
   lease expiry and re-learning, SPDP withdrawal, endpoint withdrawal, restart under a new GUID,

@@ -392,6 +392,33 @@ Facts added while writing the participant (M2, continued):
 - **Two `.Git` dependencies are only as fresh as the lock:** a function added to `blood-rtps`
   is invisible to `blood_dds` until `blood pkg update blood_rtps` moves the pin ("no method
   `.reader_starts_from`").
+- **A `linear struct` cannot leave a field behind:** `close(move p)` cannot do
+  `close_quiet(move p.meta)` ("an element cannot be disassembled — move the whole element");
+  the whole struct is taken apart in a `match` — `match p { DomainParticipant { meta, user,
+  reactor, .. } => … }` — and each linear field is consumed once. Moving one field out of a
+  `move` parameter is refused for the same reason; `std.mem.take(mut place)` is for values with
+  an empty one, which an `Fd` has not.
+- **A `move` runs through every helper that stores the value:** `open(move peers)` passes
+  `settle(…, move peers)`, and `settle` declares `move peers` as well ("cannot move out of read
+  parameter `peers`"); the same for the two `Fd`s it hands over.
+- **A leading-dot variant needs an expected type:** `let wait = match x { .Some(m) => .Some(…),
+  .None => … }` is refused in a `let` without a type ("has no expected type here to name its
+  owner"); `let wait: Option<u64> = …` names it. A `match` that is returned needs nothing.
+- **`let`-bound `match` arms on an owned `Result` are fine; a read parameter's are not:** the
+  tests open a `DomainParticipant` with `match DomainParticipant.open(…) { .Ok(p) => p, .Err(m)
+  => { assert m == ""; return } }`; `return` is accepted inside a test block.
+- **A `match` may destructure an owned struct in a `let` for tuples:** `let (writer, datagrams)
+  = match add_writer(…) { .Ok(pair) => pair, … }`.
+- **Disjoint fields of one struct may be passed to one call:** `handle_packets(mut p.core, p.meta,
+  p.buf, packets)` is accepted; the whole `mut p` together with a field of it is not (the `let`
+  rule above).
+- **`Vec<u8>` has no `push_i32_le`:** a CDR payload in a test is written with
+  `blood_cdr.Writer.new(.LittleEndian)`, `write_i32`, `into_vec()`.
+- **On real sockets each side hears two SPDP from the other** (the periodic announcement and the
+  answer to its own), where the simulated clock made them coincide: the runtime test asserts
+  what the protocol promises (one remote participant on each side), not a count of datagrams.
+- **`blood test --seeds 0:64` skips the socket tests** as "not a seeded test" and runs the one
+  seeded test with 64 seeds; `picked=1` there is the design, not a loss.
 
 ## Build performance on `/mnt/d` (drvfs)
 
