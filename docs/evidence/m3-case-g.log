@@ -1,0 +1,116 @@
+# Case G — Blood -> Blood with large samples — generated 2026-12-30T19:03:24Z
+The subscriber validates the id order, the length and every octet of each sample (octet i is (id + i) & 0xff) and the marker; its last line counts the DATA_FRAGs it re-assembled from.
+
+## G1/5000: Blood subscriber, Blood publisher — 2026-12-30T19:03:24Z
+topic=m3-1798657404-17207 DDS_DOMAIN_ID=37 DDS_PUB_COUNT=3
+subscriber: /home/zet/blooddds-lab/bin/blood_large_sub
+  env: DDS_ADDRESS=10.255.255.254 DDS_PARTICIPANT_INDEX=7 DDS_PAYLOAD_BYTES=5000
+publisher:  /home/zet/blooddds-lab/bin/blood_large_pub
+  env: DDS_ADDRESS=10.255.255.254 DDS_PARTICIPANT_INDEX=8 DDS_PAYLOAD_BYTES=5000
+publisher exit=0 subscriber exit=0
+--- publisher stdout/stderr
+large_pub: domain 37 topic "m3-1798657404-17207" type LargeTestMessage 3 samples of 5000 octets in 4 DATA_FRAGs each, reliability RELIABLE durability VOLATILE history KEEP_LAST 16
+large_pub: matched a reader
+large_pub: wrote the marker; holding for 3000 ms
+OK: wrote 3 samples of 5000 octets and the marker
+publisher samples written: 3
+--- subscriber stdout/stderr
+large_sub: domain 37 topic "m3-1798657404-17207" type LargeTestMessage waiting for 3 samples of 5000 octets and the marker, reliability RELIABLE durability VOLATILE history KEEP_LAST 16
+large_sub: writer e2c9e9acc655e58f9322c92000000103
+OK: received all 3 samples of 5000 octets and the marker, in 12 DATA_FRAGs
+subscriber samples validated: 3
+
+## G2/5000: Blood subscriber, Blood publisher — 2026-12-30T19:03:28Z
+topic=m3-1798657408-22766 DDS_DOMAIN_ID=37 DDS_PUB_COUNT=3
+subscriber: /home/zet/blooddds-lab/bin/blood_large_sub
+  env: DDS_ADDRESS=10.255.255.254 DDS_PARTICIPANT_INDEX=7 DDS_PAYLOAD_BYTES=5000
+publisher:  /home/zet/blooddds-lab/bin/blood_large_pub
+  env: DDS_ADDRESS=10.255.255.254 DDS_PARTICIPANT_INDEX=8 DDS_PAYLOAD_BYTES=5000
+publisher exit=0 subscriber exit=0
+--- publisher stdout/stderr
+large_pub: domain 37 topic "m3-1798657408-22766" type LargeTestMessage 3 samples of 5000 octets in 4 DATA_FRAGs each, reliability RELIABLE durability VOLATILE history KEEP_LAST 16
+large_pub: matched a reader
+large_pub: wrote the marker; holding for 3000 ms
+OK: wrote 3 samples of 5000 octets and the marker
+publisher samples written: 3
+--- subscriber stdout/stderr
+large_sub: domain 37 topic "m3-1798657408-22766" type LargeTestMessage waiting for 3 samples of 5000 octets and the marker, reliability RELIABLE durability VOLATILE history KEEP_LAST 16
+large_sub: writer 0d13f2b5bb42e41d7d680d8e00000103
+OK: received all 3 samples of 5000 octets and the marker, in 12 DATA_FRAGs
+subscriber samples validated: 3
+
+## G3/5000: Blood subscriber, Blood publisher — 2026-12-30T19:03:32Z
+topic=m3-1798657412-11469 DDS_DOMAIN_ID=37 DDS_PUB_COUNT=3
+subscriber: /home/zet/blooddds-lab/bin/blood_large_sub
+  env: DDS_ADDRESS=10.255.255.254 DDS_PARTICIPANT_INDEX=7 DDS_PAYLOAD_BYTES=5000
+publisher:  /home/zet/blooddds-lab/bin/blood_large_pub
+  env: DDS_ADDRESS=10.255.255.254 DDS_PARTICIPANT_INDEX=8 DDS_PAYLOAD_BYTES=5000
+publisher exit=0 subscriber exit=0
+--- publisher stdout/stderr
+large_pub: domain 37 topic "m3-1798657412-11469" type LargeTestMessage 3 samples of 5000 octets in 4 DATA_FRAGs each, reliability RELIABLE durability VOLATILE history KEEP_LAST 16
+large_pub: matched a reader
+large_pub: wrote the marker; holding for 3000 ms
+OK: wrote 3 samples of 5000 octets and the marker
+publisher samples written: 3
+--- subscriber stdout/stderr
+large_sub: domain 37 topic "m3-1798657412-11469" type LargeTestMessage waiting for 3 samples of 5000 octets and the marker, reliability RELIABLE durability VOLATILE history KEEP_LAST 16
+large_sub: writer 2d35a6829f59f769cf26a16e00000103
+OK: received all 3 samples of 5000 octets and the marker, in 12 DATA_FRAGs
+subscriber samples validated: 3
+
+## G1/40000: Blood subscriber, Blood publisher — 2026-12-30T19:03:36Z
+topic=m3-1798657416-12149 DDS_DOMAIN_ID=37 DDS_PUB_COUNT=3
+subscriber: /home/zet/blooddds-lab/bin/blood_large_sub
+  env: DDS_ADDRESS=10.255.255.254 DDS_PARTICIPANT_INDEX=7 DDS_PAYLOAD_BYTES=40000
+publisher:  /home/zet/blooddds-lab/bin/blood_large_pub
+  env: DDS_ADDRESS=10.255.255.254 DDS_PARTICIPANT_INDEX=8 DDS_PAYLOAD_BYTES=40000
+publisher exit=0 subscriber exit=0
+--- publisher stdout/stderr
+large_pub: domain 37 topic "m3-1798657416-12149" type LargeTestMessage 3 samples of 40000 octets in 30 DATA_FRAGs each, reliability RELIABLE durability VOLATILE history KEEP_LAST 16
+large_pub: matched a reader
+large_pub: wrote the marker; holding for 3000 ms
+OK: wrote 3 samples of 40000 octets and the marker
+publisher samples written: 3
+--- subscriber stdout/stderr
+large_sub: domain 37 topic "m3-1798657416-12149" type LargeTestMessage waiting for 3 samples of 40000 octets and the marker, reliability RELIABLE durability VOLATILE history KEEP_LAST 16
+large_sub: writer 3999435b29a8a6aaa18b5df100000103
+OK: received all 3 samples of 40000 octets and the marker, in 90 DATA_FRAGs
+subscriber samples validated: 3
+
+## G2/40000: Blood subscriber, Blood publisher — 2026-12-30T19:03:40Z
+topic=m3-1798657420-23659 DDS_DOMAIN_ID=37 DDS_PUB_COUNT=3
+subscriber: /home/zet/blooddds-lab/bin/blood_large_sub
+  env: DDS_ADDRESS=10.255.255.254 DDS_PARTICIPANT_INDEX=7 DDS_PAYLOAD_BYTES=40000
+publisher:  /home/zet/blooddds-lab/bin/blood_large_pub
+  env: DDS_ADDRESS=10.255.255.254 DDS_PARTICIPANT_INDEX=8 DDS_PAYLOAD_BYTES=40000
+publisher exit=0 subscriber exit=0
+--- publisher stdout/stderr
+large_pub: domain 37 topic "m3-1798657420-23659" type LargeTestMessage 3 samples of 40000 octets in 30 DATA_FRAGs each, reliability RELIABLE durability VOLATILE history KEEP_LAST 16
+large_pub: matched a reader
+large_pub: wrote the marker; holding for 3000 ms
+OK: wrote 3 samples of 40000 octets and the marker
+publisher samples written: 3
+--- subscriber stdout/stderr
+large_sub: domain 37 topic "m3-1798657420-23659" type LargeTestMessage waiting for 3 samples of 40000 octets and the marker, reliability RELIABLE durability VOLATILE history KEEP_LAST 16
+large_sub: writer 016f4eb05d80c2463111204700000103
+OK: received all 3 samples of 40000 octets and the marker, in 90 DATA_FRAGs
+subscriber samples validated: 3
+
+## G3/40000: Blood subscriber, Blood publisher — 2026-12-30T19:03:44Z
+topic=m3-1798657424-31503 DDS_DOMAIN_ID=37 DDS_PUB_COUNT=3
+subscriber: /home/zet/blooddds-lab/bin/blood_large_sub
+  env: DDS_ADDRESS=10.255.255.254 DDS_PARTICIPANT_INDEX=7 DDS_PAYLOAD_BYTES=40000
+publisher:  /home/zet/blooddds-lab/bin/blood_large_pub
+  env: DDS_ADDRESS=10.255.255.254 DDS_PARTICIPANT_INDEX=8 DDS_PAYLOAD_BYTES=40000
+publisher exit=0 subscriber exit=0
+--- publisher stdout/stderr
+large_pub: domain 37 topic "m3-1798657424-31503" type LargeTestMessage 3 samples of 40000 octets in 30 DATA_FRAGs each, reliability RELIABLE durability VOLATILE history KEEP_LAST 16
+large_pub: matched a reader
+large_pub: wrote the marker; holding for 3000 ms
+OK: wrote 3 samples of 40000 octets and the marker
+publisher samples written: 3
+--- subscriber stdout/stderr
+large_sub: domain 37 topic "m3-1798657424-31503" type LargeTestMessage waiting for 3 samples of 40000 octets and the marker, reliability RELIABLE durability VOLATILE history KEEP_LAST 16
+large_sub: writer 18434e98d271869765ae5e5500000103
+OK: received all 3 samples of 40000 octets and the marker, in 90 DATA_FRAGs
+subscriber samples validated: 3

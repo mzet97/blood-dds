@@ -1,0 +1,125 @@
+# M3 gate — generated 2026-12-30T19:02:59Z
+$ blood --version
+blood 0.0.26 (#9278c48e, store vintage #33f2e756)
+[exit 0]
+$ uname -m
+x86_64
+[exit 0]
+
+## blood-cdr
+commit f8ea2f4  dirty_files=0
+$ blood check
+ok: check
+[exit 0]
+$ blood lint
+ok: 0 lint findings
+[exit 0]
+$ blood test 
+ok listed=0 picked=18 executed=0 passed=18 failed=0 skipped=0 refused=0 cached=18
+[exit 0]
+$ blood test --seeds 0:64
+ok listed=0 picked=1 executed=1 passed=1 failed=0 skipped=17 refused=0
+[exit 0]
+$ blood test --engine native
+ok listed=0 picked=18 executed=18 passed=18 failed=0 skipped=0 refused=0
+[exit 0]
+$ blood test --release
+ok listed=0 picked=18 executed=18 passed=18 failed=0 skipped=0 refused=0
+[exit 0]
+$ blood check
+ok: check
+[exit 0]
+$ blood lint
+ok: 0 lint findings
+[exit 0]
+
+## blood-udp
+commit e06288a  dirty_files=0
+$ blood check
+ok: check
+[exit 0]
+$ blood lint
+ok: 0 lint findings
+[exit 0]
+$ blood test 
+ok listed=0 picked=14 executed=5 passed=14 failed=0 skipped=0 refused=0 cached=9
+[exit 0]
+$ blood test --seeds 0:64
+ok listed=0 picked=2 executed=2 passed=2 failed=0 skipped=12 refused=0
+[exit 0]
+$ blood test --engine native
+ok listed=0 picked=14 executed=14 passed=14 failed=0 skipped=0 refused=0
+[exit 0]
+$ blood test --release
+ok listed=0 picked=14 executed=14 passed=14 failed=0 skipped=0 refused=0
+[exit 0]
+$ blood check
+ok: check
+[exit 0]
+$ blood lint
+ok: 0 lint findings
+[exit 0]
+
+## blood-rtps
+commit a015d61  dirty_files=0
+$ blood check
+ok: check
+[exit 0]
+$ blood lint
+fragment_tests.blood:388:5: warning lint[unused_local] (a HEARTBEAT_FRAG does not start the delay again while an answer is pending; a stale one arms nothing): local binding `s` is never read | fix: remove the binding or prefix it with `_` (`_s`) if intentionally discarded
+[exit 1]
+$ blood test 
+ok listed=0 picked=67 executed=8 passed=67 failed=0 skipped=0 refused=0 cached=59
+[exit 0]
+$ blood test --seeds 0:64
+ok listed=0 picked=4 executed=4 passed=4 failed=0 skipped=63 refused=0
+[exit 0]
+$ blood test --engine native
+ok listed=0 picked=67 executed=67 passed=67 failed=0 skipped=0 refused=0
+[exit 0]
+$ blood test --release
+ok listed=0 picked=67 executed=67 passed=67 failed=0 skipped=0 refused=0
+[exit 0]
+$ blood check
+ok: check
+[exit 0]
+$ blood lint
+fragment_tests.blood:388:5: warning lint[unused_local] (a HEARTBEAT_FRAG does not start the delay again while an answer is pending; a stale one arms nothing): local binding `s` is never read | fix: remove the binding or prefix it with `_` (`_s`) if intentionally discarded
+[exit 1]
+
+## BloodDDS
+commit 36b1e6a  dirty_files=10
+    ?? docs/evidence/m3-audit.log
+    ?? docs/evidence/m3-build.log
+    ?? docs/evidence/m3-case-g.log
+    ?? docs/evidence/m3-case-h.log
+    ?? docs/evidence/m3-case-i.log
+    ?? docs/evidence/m3-case-j.log
+    ?? docs/evidence/m3-case-k.log
+    ?? docs/evidence/m3-gate.log
+    ?? docs/evidence/m3-lab.log
+    ?? docs/evidence/run-m3.sh
+$ blood check
+ok: check
+[exit 0]
+$ blood lint
+ok: 0 lint findings
+[exit 0]
+$ blood test 
+ok listed=0 picked=46 executed=37 passed=46 failed=0 skipped=0 refused=0 cached=9
+[exit 0]
+$ blood test --seeds 0:64
+ok listed=0 picked=1 executed=1 passed=1 failed=0 skipped=45 refused=0
+[exit 0]
+$ blood test --engine native
+ok listed=0 picked=46 executed=46 passed=46 failed=0 skipped=0 refused=0
+[exit 0]
+$ blood test --release
+ok listed=0 picked=46 executed=46 passed=46 failed=0 skipped=0 refused=0
+[exit 0]
+$ blood check
+ok: check
+[exit 0]
+$ blood lint
+ok: 0 lint findings
+[exit 0]

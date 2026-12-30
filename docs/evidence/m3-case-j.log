@@ -1,0 +1,170 @@
+# Case J — a TRANSIENT_LOCAL reader two seconds late — generated 2026-12-30T19:04:45Z
+The publisher writes three samples and the marker without waiting for a reader (DDS_MATCH_MS=0) and holds for six seconds; the reader's participant appears two seconds after the process starts, when the samples are already written. It must get the whole history, in order, and the marker. J4 is the control: CycloneDDS with itself.
+
+## J1.1: Blood reader late, Blood TRANSIENT_LOCAL writer — 2026-12-30T19:04:45Z
+topic=m3-1798657485-15713 DDS_DOMAIN_ID=37 DDS_PUB_COUNT=3
+subscriber: /home/zet/blooddds-lab/bin/blood_large_sub
+  env: DDS_ADDRESS=10.255.255.254 DDS_PARTICIPANT_INDEX=7 DDS_DURABILITY=transient-local DDS_START_DELAY_MS=2000
+publisher:  /home/zet/blooddds-lab/bin/blood_large_pub
+  env: DDS_ADDRESS=10.255.255.254 DDS_PARTICIPANT_INDEX=8 DDS_DURABILITY=transient-local DDS_MATCH_MS=0 DDS_HOLD_MS=6000
+publisher exit=0 subscriber exit=0
+--- publisher stdout/stderr
+large_pub: domain 37 topic "m3-1798657485-15713" type LargeTestMessage 3 samples of 5000 octets in 4 DATA_FRAGs each, reliability RELIABLE durability TRANSIENT_LOCAL history KEEP_LAST 16
+large_pub: DDS_MATCH_MS is 0 — writing without waiting for a reader
+large_pub: wrote the marker; holding for 6000 ms
+OK: wrote 3 samples of 5000 octets and the marker
+publisher samples written: 3
+--- subscriber stdout/stderr
+large_sub: domain 37 topic "m3-1798657485-15713" type LargeTestMessage waiting for 3 samples of 5000 octets and the marker, reliability RELIABLE durability TRANSIENT_LOCAL history KEEP_LAST 16
+large_sub: writer 9d6878f1ebe1dc13b278365b00000103
+OK: received all 3 samples of 5000 octets and the marker, in 12 DATA_FRAGs
+subscriber samples validated: 3
+
+## J1.2: Rust reader late, Blood TRANSIENT_LOCAL writer — 2026-12-30T19:04:52Z
+topic=m3-1798657492-11441 DDS_DOMAIN_ID=37 DDS_PUB_COUNT=3
+subscriber: /home/zet/blooddds-lab/cyclonedds-rust/target/debug/examples/interop_large_sub
+  env: CYCLONEDDS_URI=file:///home/zet/blooddds-lab/cyclonedds-m3.xml DDS_DURABILITY=transient-local DDS_START_DELAY_MS=2000
+publisher:  /home/zet/blooddds-lab/bin/blood_large_pub
+  env: DDS_ADDRESS=10.255.255.254 DDS_PARTICIPANT_INDEX=8 DDS_DURABILITY=transient-local DDS_MATCH_MS=0 DDS_HOLD_MS=6000
+publisher exit=0 subscriber exit=0
+--- publisher stdout/stderr
+large_pub: domain 37 topic "m3-1798657492-11441" type LargeTestMessage 3 samples of 5000 octets in 4 DATA_FRAGs each, reliability RELIABLE durability TRANSIENT_LOCAL history KEEP_LAST 16
+large_pub: DDS_MATCH_MS is 0 — writing without waiting for a reader
+large_pub: wrote the marker; holding for 6000 ms
+OK: wrote 3 samples of 5000 octets and the marker
+publisher samples written: 3
+--- subscriber stdout/stderr
+interop_large_sub: domain 37 topic "m3-1798657492-11441" type LargeTestMessage waiting for 3 samples of 5000 octets and the marker, RELIABLE TRANSIENT_LOCAL KEEP_LAST 16
+OK: received all 3 samples of 5000 octets and the marker
+subscriber samples validated: 3
+
+## J1.3: Blood reader late, Rust TRANSIENT_LOCAL writer — 2026-12-30T19:04:59Z
+topic=m3-1798657499-5631 DDS_DOMAIN_ID=37 DDS_PUB_COUNT=3
+subscriber: /home/zet/blooddds-lab/bin/blood_large_sub
+  env: DDS_ADDRESS=10.255.255.254 DDS_PARTICIPANT_INDEX=7 DDS_DURABILITY=transient-local DDS_START_DELAY_MS=2000
+publisher:  /home/zet/blooddds-lab/cyclonedds-rust/target/debug/examples/interop_large_pub
+  env: CYCLONEDDS_URI=file:///home/zet/blooddds-lab/cyclonedds-m3.xml DDS_DURABILITY=transient-local DDS_MATCH_MS=0 DDS_HOLD_MS=6000
+publisher exit=0 subscriber exit=0
+--- publisher stdout/stderr
+interop_large_pub: domain 37 topic "m3-1798657499-5631" type LargeTestMessage 3 samples of 5000 octets, RELIABLE TRANSIENT_LOCAL KEEP_LAST 16
+interop_large_pub: DDS_MATCH_MS is 0 — writing without waiting for a reader
+interop_large_pub: wrote the marker; holding for 6000 ms
+OK: wrote 3 samples of 5000 octets and the marker
+publisher samples written: 3
+--- subscriber stdout/stderr
+large_sub: domain 37 topic "m3-1798657499-5631" type LargeTestMessage waiting for 3 samples of 5000 octets and the marker, reliability RELIABLE durability TRANSIENT_LOCAL history KEEP_LAST 16
+large_sub: writer 011055384fe40ffd8a7028d500000103
+OK: received all 3 samples of 5000 octets and the marker, in 12 DATA_FRAGs
+subscriber samples validated: 3
+
+## J1.4: Rust reader late, Rust TRANSIENT_LOCAL writer (control) — 2026-12-30T19:05:06Z
+topic=m3-1798657506-25305 DDS_DOMAIN_ID=37 DDS_PUB_COUNT=3
+subscriber: /home/zet/blooddds-lab/cyclonedds-rust/target/debug/examples/interop_large_sub
+  env: CYCLONEDDS_URI=file:///home/zet/blooddds-lab/cyclonedds-m3.xml DDS_DURABILITY=transient-local DDS_START_DELAY_MS=2000
+publisher:  /home/zet/blooddds-lab/cyclonedds-rust/target/debug/examples/interop_large_pub
+  env: CYCLONEDDS_URI=file:///home/zet/blooddds-lab/cyclonedds-m3-index1.xml DDS_DURABILITY=transient-local DDS_MATCH_MS=0 DDS_HOLD_MS=6000
+publisher exit=0 subscriber exit=0
+--- publisher stdout/stderr
+interop_large_pub: domain 37 topic "m3-1798657506-25305" type LargeTestMessage 3 samples of 5000 octets, RELIABLE TRANSIENT_LOCAL KEEP_LAST 16
+interop_large_pub: DDS_MATCH_MS is 0 — writing without waiting for a reader
+interop_large_pub: wrote the marker; holding for 6000 ms
+OK: wrote 3 samples of 5000 octets and the marker
+publisher samples written: 3
+--- subscriber stdout/stderr
+interop_large_sub: domain 37 topic "m3-1798657506-25305" type LargeTestMessage waiting for 3 samples of 5000 octets and the marker, RELIABLE TRANSIENT_LOCAL KEEP_LAST 16
+OK: received all 3 samples of 5000 octets and the marker
+subscriber samples validated: 3
+
+## J2.1: Blood reader late, Blood TRANSIENT_LOCAL writer — 2026-12-30T19:05:13Z
+topic=m3-1798657513-24031 DDS_DOMAIN_ID=37 DDS_PUB_COUNT=3
+subscriber: /home/zet/blooddds-lab/bin/blood_large_sub
+  env: DDS_ADDRESS=10.255.255.254 DDS_PARTICIPANT_INDEX=7 DDS_DURABILITY=transient-local DDS_START_DELAY_MS=2000
+publisher:  /home/zet/blooddds-lab/bin/blood_large_pub
+  env: DDS_ADDRESS=10.255.255.254 DDS_PARTICIPANT_INDEX=8 DDS_DURABILITY=transient-local DDS_MATCH_MS=0 DDS_HOLD_MS=6000
+publisher exit=0 subscriber exit=0
+--- publisher stdout/stderr
+large_pub: domain 37 topic "m3-1798657513-24031" type LargeTestMessage 3 samples of 5000 octets in 4 DATA_FRAGs each, reliability RELIABLE durability TRANSIENT_LOCAL history KEEP_LAST 16
+large_pub: DDS_MATCH_MS is 0 — writing without waiting for a reader
+large_pub: wrote the marker; holding for 6000 ms
+OK: wrote 3 samples of 5000 octets and the marker
+publisher samples written: 3
+--- subscriber stdout/stderr
+large_sub: domain 37 topic "m3-1798657513-24031" type LargeTestMessage waiting for 3 samples of 5000 octets and the marker, reliability RELIABLE durability TRANSIENT_LOCAL history KEEP_LAST 16
+large_sub: writer b081ea54caba4c6ec0f52b2200000103
+OK: received all 3 samples of 5000 octets and the marker, in 12 DATA_FRAGs
+subscriber samples validated: 3
+
+## J2.2: Rust reader late, Blood TRANSIENT_LOCAL writer — 2026-12-30T19:05:21Z
+topic=m3-1798657521-22162 DDS_DOMAIN_ID=37 DDS_PUB_COUNT=3
+subscriber: /home/zet/blooddds-lab/cyclonedds-rust/target/debug/examples/interop_large_sub
+  env: CYCLONEDDS_URI=file:///home/zet/blooddds-lab/cyclonedds-m3.xml DDS_DURABILITY=transient-local DDS_START_DELAY_MS=2000
+publisher:  /home/zet/blooddds-lab/bin/blood_large_pub
+  env: DDS_ADDRESS=10.255.255.254 DDS_PARTICIPANT_INDEX=8 DDS_DURABILITY=transient-local DDS_MATCH_MS=0 DDS_HOLD_MS=6000
+publisher exit=0 subscriber exit=0
+--- publisher stdout/stderr
+large_pub: domain 37 topic "m3-1798657521-22162" type LargeTestMessage 3 samples of 5000 octets in 4 DATA_FRAGs each, reliability RELIABLE durability TRANSIENT_LOCAL history KEEP_LAST 16
+large_pub: DDS_MATCH_MS is 0 — writing without waiting for a reader
+large_pub: wrote the marker; holding for 6000 ms
+OK: wrote 3 samples of 5000 octets and the marker
+publisher samples written: 3
+--- subscriber stdout/stderr
+interop_large_sub: domain 37 topic "m3-1798657521-22162" type LargeTestMessage waiting for 3 samples of 5000 octets and the marker, RELIABLE TRANSIENT_LOCAL KEEP_LAST 16
+OK: received all 3 samples of 5000 octets and the marker
+subscriber samples validated: 3
+
+## J2.3: Blood reader late, Rust TRANSIENT_LOCAL writer — 2026-12-30T19:05:28Z
+topic=m3-1798657528-15666 DDS_DOMAIN_ID=37 DDS_PUB_COUNT=3
+subscriber: /home/zet/blooddds-lab/bin/blood_large_sub
+  env: DDS_ADDRESS=10.255.255.254 DDS_PARTICIPANT_INDEX=7 DDS_DURABILITY=transient-local DDS_START_DELAY_MS=2000
+publisher:  /home/zet/blooddds-lab/cyclonedds-rust/target/debug/examples/interop_large_pub
+  env: CYCLONEDDS_URI=file:///home/zet/blooddds-lab/cyclonedds-m3.xml DDS_DURABILITY=transient-local DDS_MATCH_MS=0 DDS_HOLD_MS=6000
+publisher exit=0 subscriber exit=0
+--- publisher stdout/stderr
+interop_large_pub: domain 37 topic "m3-1798657528-15666" type LargeTestMessage 3 samples of 5000 octets, RELIABLE TRANSIENT_LOCAL KEEP_LAST 16
+interop_large_pub: DDS_MATCH_MS is 0 — writing without waiting for a reader
+interop_large_pub: wrote the marker; holding for 6000 ms
+OK: wrote 3 samples of 5000 octets and the marker
+publisher samples written: 3
+--- subscriber stdout/stderr
+large_sub: domain 37 topic "m3-1798657528-15666" type LargeTestMessage waiting for 3 samples of 5000 octets and the marker, reliability RELIABLE durability TRANSIENT_LOCAL history KEEP_LAST 16
+large_sub: writer 01109807998e69eaf01c1d9d00000103
+OK: received all 3 samples of 5000 octets and the marker, in 12 DATA_FRAGs
+subscriber samples validated: 3
+
+## J2.4: Rust reader late, Rust TRANSIENT_LOCAL writer (control) — 2026-12-30T19:05:35Z
+topic=m3-1798657535-20291 DDS_DOMAIN_ID=37 DDS_PUB_COUNT=3
+subscriber: /home/zet/blooddds-lab/cyclonedds-rust/target/debug/examples/interop_large_sub
+  env: CYCLONEDDS_URI=file:///home/zet/blooddds-lab/cyclonedds-m3.xml DDS_DURABILITY=transient-local DDS_START_DELAY_MS=2000
+publisher:  /home/zet/blooddds-lab/cyclonedds-rust/target/debug/examples/interop_large_pub
+  env: CYCLONEDDS_URI=file:///home/zet/blooddds-lab/cyclonedds-m3-index1.xml DDS_DURABILITY=transient-local DDS_MATCH_MS=0 DDS_HOLD_MS=6000
+publisher exit=0 subscriber exit=0
+--- publisher stdout/stderr
+interop_large_pub: domain 37 topic "m3-1798657535-20291" type LargeTestMessage 3 samples of 5000 octets, RELIABLE TRANSIENT_LOCAL KEEP_LAST 16
+interop_large_pub: DDS_MATCH_MS is 0 — writing without waiting for a reader
+interop_large_pub: wrote the marker; holding for 6000 ms
+OK: wrote 3 samples of 5000 octets and the marker
+publisher samples written: 3
+--- subscriber stdout/stderr
+interop_large_sub: domain 37 topic "m3-1798657535-20291" type LargeTestMessage waiting for 3 samples of 5000 octets and the marker, RELIABLE TRANSIENT_LOCAL KEEP_LAST 16
+OK: received all 3 samples of 5000 octets and the marker
+subscriber samples validated: 3
+
+## J5: the control — a VOLATILE reader two seconds late gets nothing from before it matched
+
+## J5: Blood reader late, Blood VOLATILE writer (expected: TIMEOUT, 0 samples) — 2026-12-30T19:05:42Z
+topic=m3-1798657542-7040 DDS_DOMAIN_ID=37 DDS_PUB_COUNT=3
+subscriber: /home/zet/blooddds-lab/bin/blood_large_sub
+  env: DDS_ADDRESS=10.255.255.254 DDS_PARTICIPANT_INDEX=7 DDS_START_DELAY_MS=2000 DDS_TIMEOUT_MS=6000
+publisher:  /home/zet/blooddds-lab/bin/blood_large_pub
+  env: DDS_ADDRESS=10.255.255.254 DDS_PARTICIPANT_INDEX=8 DDS_MATCH_MS=0
+publisher exit=0 subscriber exit=1
+--- publisher stdout/stderr
+large_pub: domain 37 topic "m3-1798657542-7040" type LargeTestMessage 3 samples of 5000 octets in 4 DATA_FRAGs each, reliability RELIABLE durability VOLATILE history KEEP_LAST 16
+large_pub: DDS_MATCH_MS is 0 — writing without waiting for a reader
+large_pub: wrote the marker; holding for 3000 ms
+OK: wrote 3 samples of 5000 octets and the marker
+publisher samples written: 3
+--- subscriber stdout/stderr
+large_sub: domain 37 topic "m3-1798657542-7040" type LargeTestMessage waiting for 3 samples of 5000 octets and the marker, reliability RELIABLE durability VOLATILE history KEEP_LAST 16
+large_sub: TIMEOUT: received 0 of 3 without the marker
+subscriber samples validated: 0

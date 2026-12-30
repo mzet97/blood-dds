@@ -1,0 +1,162 @@
+# Case I — Blood publisher -> Rust subscriber with large samples — generated 2026-12-30T19:04:20Z
+The Rust subscriber validates the same contract. The last run leaves CycloneDDS's finest trace: what its reader saw of the first sample, and that no repair was asked for it.
+
+## I1/5000: Rust subscriber, Blood publisher — 2026-12-30T19:04:20Z
+topic=m3-1798657460-1068 DDS_DOMAIN_ID=37 DDS_PUB_COUNT=3
+subscriber: /home/zet/blooddds-lab/cyclonedds-rust/target/debug/examples/interop_large_sub
+  env: CYCLONEDDS_URI=file:///home/zet/blooddds-lab/cyclonedds-m3.xml DDS_PAYLOAD_BYTES=5000
+publisher:  /home/zet/blooddds-lab/bin/blood_large_pub
+  env: DDS_ADDRESS=10.255.255.254 DDS_PARTICIPANT_INDEX=8 DDS_PAYLOAD_BYTES=5000
+publisher exit=0 subscriber exit=0
+--- publisher stdout/stderr
+large_pub: domain 37 topic "m3-1798657460-1068" type LargeTestMessage 3 samples of 5000 octets in 4 DATA_FRAGs each, reliability RELIABLE durability VOLATILE history KEEP_LAST 16
+large_pub: matched a reader
+large_pub: wrote the marker; holding for 3000 ms
+OK: wrote 3 samples of 5000 octets and the marker
+publisher samples written: 3
+--- subscriber stdout/stderr
+interop_large_sub: domain 37 topic "m3-1798657460-1068" type LargeTestMessage waiting for 3 samples of 5000 octets and the marker, RELIABLE VOLATILE KEEP_LAST 16
+OK: received all 3 samples of 5000 octets and the marker
+subscriber samples validated: 3
+
+## I2/5000: Rust subscriber, Blood publisher — 2026-12-30T19:04:24Z
+topic=m3-1798657464-9228 DDS_DOMAIN_ID=37 DDS_PUB_COUNT=3
+subscriber: /home/zet/blooddds-lab/cyclonedds-rust/target/debug/examples/interop_large_sub
+  env: CYCLONEDDS_URI=file:///home/zet/blooddds-lab/cyclonedds-m3.xml DDS_PAYLOAD_BYTES=5000
+publisher:  /home/zet/blooddds-lab/bin/blood_large_pub
+  env: DDS_ADDRESS=10.255.255.254 DDS_PARTICIPANT_INDEX=8 DDS_PAYLOAD_BYTES=5000
+publisher exit=0 subscriber exit=0
+--- publisher stdout/stderr
+large_pub: domain 37 topic "m3-1798657464-9228" type LargeTestMessage 3 samples of 5000 octets in 4 DATA_FRAGs each, reliability RELIABLE durability VOLATILE history KEEP_LAST 16
+large_pub: matched a reader
+large_pub: wrote the marker; holding for 3000 ms
+OK: wrote 3 samples of 5000 octets and the marker
+publisher samples written: 3
+--- subscriber stdout/stderr
+interop_large_sub: domain 37 topic "m3-1798657464-9228" type LargeTestMessage waiting for 3 samples of 5000 octets and the marker, RELIABLE VOLATILE KEEP_LAST 16
+OK: received all 3 samples of 5000 octets and the marker
+subscriber samples validated: 3
+
+## I3/5000: Rust subscriber, Blood publisher — 2026-12-30T19:04:28Z
+topic=m3-1798657468-14995 DDS_DOMAIN_ID=37 DDS_PUB_COUNT=3
+subscriber: /home/zet/blooddds-lab/cyclonedds-rust/target/debug/examples/interop_large_sub
+  env: CYCLONEDDS_URI=file:///home/zet/blooddds-lab/cyclonedds-m3.xml DDS_PAYLOAD_BYTES=5000
+publisher:  /home/zet/blooddds-lab/bin/blood_large_pub
+  env: DDS_ADDRESS=10.255.255.254 DDS_PARTICIPANT_INDEX=8 DDS_PAYLOAD_BYTES=5000
+publisher exit=0 subscriber exit=0
+--- publisher stdout/stderr
+large_pub: domain 37 topic "m3-1798657468-14995" type LargeTestMessage 3 samples of 5000 octets in 4 DATA_FRAGs each, reliability RELIABLE durability VOLATILE history KEEP_LAST 16
+large_pub: matched a reader
+large_pub: wrote the marker; holding for 3000 ms
+OK: wrote 3 samples of 5000 octets and the marker
+publisher samples written: 3
+--- subscriber stdout/stderr
+interop_large_sub: domain 37 topic "m3-1798657468-14995" type LargeTestMessage waiting for 3 samples of 5000 octets and the marker, RELIABLE VOLATILE KEEP_LAST 16
+OK: received all 3 samples of 5000 octets and the marker
+subscriber samples validated: 3
+
+## I1/40000: Rust subscriber, Blood publisher — 2026-12-30T19:04:32Z
+topic=m3-1798657472-21105 DDS_DOMAIN_ID=37 DDS_PUB_COUNT=3
+subscriber: /home/zet/blooddds-lab/cyclonedds-rust/target/debug/examples/interop_large_sub
+  env: CYCLONEDDS_URI=file:///home/zet/blooddds-lab/cyclonedds-m3.xml DDS_PAYLOAD_BYTES=40000
+publisher:  /home/zet/blooddds-lab/bin/blood_large_pub
+  env: DDS_ADDRESS=10.255.255.254 DDS_PARTICIPANT_INDEX=8 DDS_PAYLOAD_BYTES=40000
+publisher exit=0 subscriber exit=0
+--- publisher stdout/stderr
+large_pub: domain 37 topic "m3-1798657472-21105" type LargeTestMessage 3 samples of 40000 octets in 30 DATA_FRAGs each, reliability RELIABLE durability VOLATILE history KEEP_LAST 16
+large_pub: matched a reader
+large_pub: wrote the marker; holding for 3000 ms
+OK: wrote 3 samples of 40000 octets and the marker
+publisher samples written: 3
+--- subscriber stdout/stderr
+interop_large_sub: domain 37 topic "m3-1798657472-21105" type LargeTestMessage waiting for 3 samples of 40000 octets and the marker, RELIABLE VOLATILE KEEP_LAST 16
+OK: received all 3 samples of 40000 octets and the marker
+subscriber samples validated: 3
+
+## I2/40000: Rust subscriber, Blood publisher — 2026-12-30T19:04:36Z
+topic=m3-1798657476-9575 DDS_DOMAIN_ID=37 DDS_PUB_COUNT=3
+subscriber: /home/zet/blooddds-lab/cyclonedds-rust/target/debug/examples/interop_large_sub
+  env: CYCLONEDDS_URI=file:///home/zet/blooddds-lab/cyclonedds-m3.xml DDS_PAYLOAD_BYTES=40000
+publisher:  /home/zet/blooddds-lab/bin/blood_large_pub
+  env: DDS_ADDRESS=10.255.255.254 DDS_PARTICIPANT_INDEX=8 DDS_PAYLOAD_BYTES=40000
+publisher exit=0 subscriber exit=0
+--- publisher stdout/stderr
+large_pub: domain 37 topic "m3-1798657476-9575" type LargeTestMessage 3 samples of 40000 octets in 30 DATA_FRAGs each, reliability RELIABLE durability VOLATILE history KEEP_LAST 16
+large_pub: matched a reader
+large_pub: wrote the marker; holding for 3000 ms
+OK: wrote 3 samples of 40000 octets and the marker
+publisher samples written: 3
+--- subscriber stdout/stderr
+interop_large_sub: domain 37 topic "m3-1798657476-9575" type LargeTestMessage waiting for 3 samples of 40000 octets and the marker, RELIABLE VOLATILE KEEP_LAST 16
+OK: received all 3 samples of 40000 octets and the marker
+subscriber samples validated: 3
+
+## I3/40000: Rust subscriber, Blood publisher — with CycloneDDS's finest trace — 2026-12-30T19:04:41Z
+topic=m3-1798657481-24653 DDS_DOMAIN_ID=37 DDS_PUB_COUNT=3
+subscriber: /home/zet/blooddds-lab/cyclonedds-rust/target/debug/examples/interop_large_sub
+  env: CYCLONEDDS_URI=file:///home/zet/blooddds-lab/cyclonedds-m3-trace.xml DDS_PAYLOAD_BYTES=40000
+publisher:  /home/zet/blooddds-lab/bin/blood_large_pub
+  env: DDS_ADDRESS=10.255.255.254 DDS_PARTICIPANT_INDEX=8 DDS_PAYLOAD_BYTES=40000
+publisher exit=0 subscriber exit=0
+--- publisher stdout/stderr
+large_pub: domain 37 topic "m3-1798657481-24653" type LargeTestMessage 3 samples of 40000 octets in 30 DATA_FRAGs each, reliability RELIABLE durability VOLATILE history KEEP_LAST 16
+large_pub: matched a reader
+large_pub: wrote the marker; holding for 3000 ms
+OK: wrote 3 samples of 40000 octets and the marker
+publisher samples written: 3
+--- subscriber stdout/stderr
+interop_large_sub: domain 37 topic "m3-1798657481-24653" type LargeTestMessage waiting for 3 samples of 40000 octets and the marker, RELIABLE VOLATILE KEEP_LAST 16
+OK: received all 3 samples of 40000 octets and the marker
+subscriber samples validated: 3
+--- CycloneDDS finest trace of I3/40000: the HEARTBEATs of the user writer it received, the DATAFRAGs of sample #1, and every ACKNACK and NACKFRAG it sent
+1798657481.589028 [37]       recv: HEARTBEAT(#3:1..1 b8489888:11ae1b24:16fddccb:3c2 -> 1106777:8a98fe14:bc855188:0: end-of-tl-seq(rd 1106777:8a98fe14:bc855188:3c7 #1) msr_in_sync(1106777:8a98fe14:bc85
+1798657481.589924 [37]       recv: HEARTBEAT(#1:1..0  L(:1c1 296.588761)b8489888:11ae1b24:16fddccb:103 -> 1106777:8a98fe14:bc855188:104: 1106777:8a98fe14:bc855188:104@0(sync))
+1798657481.589944 [37]        tev: acknack 1106777:8a98fe14:bc855188:104 -> b8489888:11ae1b24:16fddccb:103: F#1:1/0:
+1798657481.590113 [37]       recv: DATAFRAG(b8489888:11ae1b24:16fddccb:103 -> 1106777:8a98fe14:bc855188:0 #1/[1..1]/[0..1344) of 40012 L(:1c1 296.588973))
+1798657481.590129 [37]       recv: DATAFRAG(b8489888:11ae1b24:16fddccb:103 -> 1106777:8a98fe14:bc855188:0 #1/[2..2]/[1344..2688) of 40012 L(:1c1 296.588991))
+1798657481.590141 [37]       recv: DATAFRAG(b8489888:11ae1b24:16fddccb:103 -> 1106777:8a98fe14:bc855188:0 #1/[3..3]/[2688..4032) of 40012 L(:1c1 296.589004))
+1798657481.590151 [37]       recv: DATAFRAG(b8489888:11ae1b24:16fddccb:103 -> 1106777:8a98fe14:bc855188:0 #1/[4..4]/[4032..5376) of 40012 L(:1c1 296.589014))
+1798657481.590160 [37]       recv: DATAFRAG(b8489888:11ae1b24:16fddccb:103 -> 1106777:8a98fe14:bc855188:0 #1/[5..5]/[5376..6720) of 40012 L(:1c1 296.589023))
+1798657481.590172 [37]       recv: DATAFRAG(b8489888:11ae1b24:16fddccb:103 -> 1106777:8a98fe14:bc855188:0 #1/[6..6]/[6720..8064) of 40012 L(:1c1 296.589035))
+1798657481.590182 [37]       recv: DATAFRAG(b8489888:11ae1b24:16fddccb:103 -> 1106777:8a98fe14:bc855188:0 #1/[7..7]/[8064..9408) of 40012 L(:1c1 296.589045))
+1798657481.590194 [37]       recv: DATAFRAG(b8489888:11ae1b24:16fddccb:103 -> 1106777:8a98fe14:bc855188:0 #1/[8..8]/[9408..10752) of 40012 L(:1c1 296.589054))
+1798657481.590205 [37]       recv: DATAFRAG(b8489888:11ae1b24:16fddccb:103 -> 1106777:8a98fe14:bc855188:0 #1/[9..9]/[10752..12096) of 40012 L(:1c1 296.589066))
+1798657481.590220 [37]       recv: DATAFRAG(b8489888:11ae1b24:16fddccb:103 -> 1106777:8a98fe14:bc855188:0 #1/[10..10]/[12096..13440) of 40012 L(:1c1 296.589081))
+1798657481.590240 [37]       recv: DATAFRAG(b8489888:11ae1b24:16fddccb:103 -> 1106777:8a98fe14:bc855188:0 #1/[11..11]/[13440..14784) of 40012 L(:1c1 296.589101))
+1798657481.590250 [37]       recv: DATAFRAG(b8489888:11ae1b24:16fddccb:103 -> 1106777:8a98fe14:bc855188:0 #1/[12..12]/[14784..16128) of 40012 L(:1c1 296.589112))
+1798657481.590263 [37]       recv: DATAFRAG(b8489888:11ae1b24:16fddccb:103 -> 1106777:8a98fe14:bc855188:0 #1/[13..13]/[16128..17472) of 40012 L(:1c1 296.589126))
+1798657481.590275 [37]       recv: DATAFRAG(b8489888:11ae1b24:16fddccb:103 -> 1106777:8a98fe14:bc855188:0 #1/[14..14]/[17472..18816) of 40012 L(:1c1 296.589138))
+1798657481.590284 [37]       recv: DATAFRAG(b8489888:11ae1b24:16fddccb:103 -> 1106777:8a98fe14:bc855188:0 #1/[15..15]/[18816..20160) of 40012 L(:1c1 296.589147))
+1798657481.590296 [37]       recv: DATAFRAG(b8489888:11ae1b24:16fddccb:103 -> 1106777:8a98fe14:bc855188:0 #1/[16..16]/[20160..21504) of 40012 L(:1c1 296.589159))
+1798657481.590306 [37]       recv: DATAFRAG(b8489888:11ae1b24:16fddccb:103 -> 1106777:8a98fe14:bc855188:0 #1/[17..17]/[21504..22848) of 40012 L(:1c1 296.589169))
+1798657481.590315 [37]       recv: DATAFRAG(b8489888:11ae1b24:16fddccb:103 -> 1106777:8a98fe14:bc855188:0 #1/[18..18]/[22848..24192) of 40012 L(:1c1 296.589178))
+1798657481.590327 [37]       recv: DATAFRAG(b8489888:11ae1b24:16fddccb:103 -> 1106777:8a98fe14:bc855188:0 #1/[19..19]/[24192..25536) of 40012 L(:1c1 296.589190))
+1798657481.590337 [37]       recv: DATAFRAG(b8489888:11ae1b24:16fddccb:103 -> 1106777:8a98fe14:bc855188:0 #1/[20..20]/[25536..26880) of 40012 L(:1c1 296.589199))
+1798657481.590348 [37]       recv: DATAFRAG(b8489888:11ae1b24:16fddccb:103 -> 1106777:8a98fe14:bc855188:0 #1/[21..21]/[26880..28224) of 40012 L(:1c1 296.589211))
+1798657481.590358 [37]       recv: DATAFRAG(b8489888:11ae1b24:16fddccb:103 -> 1106777:8a98fe14:bc855188:0 #1/[22..22]/[28224..29568) of 40012 L(:1c1 296.589221))
+1798657481.590367 [37]       recv: DATAFRAG(b8489888:11ae1b24:16fddccb:103 -> 1106777:8a98fe14:bc855188:0 #1/[23..23]/[29568..30912) of 40012 L(:1c1 296.589230))
+1798657481.590387 [37]       recv: DATAFRAG(b8489888:11ae1b24:16fddccb:103 -> 1106777:8a98fe14:bc855188:0 #1/[24..24]/[30912..32256) of 40012 L(:1c1 296.589250))
+1798657481.590397 [37]       recv: DATAFRAG(b8489888:11ae1b24:16fddccb:103 -> 1106777:8a98fe14:bc855188:0 #1/[25..25]/[32256..33600) of 40012 L(:1c1 296.589259))
+1798657481.590408 [37]       recv: DATAFRAG(b8489888:11ae1b24:16fddccb:103 -> 1106777:8a98fe14:bc855188:0 #1/[26..26]/[33600..34944) of 40012 L(:1c1 296.589271))
+1798657481.590418 [37]       recv: DATAFRAG(b8489888:11ae1b24:16fddccb:103 -> 1106777:8a98fe14:bc855188:0 #1/[27..27]/[34944..36288) of 40012 L(:1c1 296.589281))
+1798657481.590428 [37]       recv: DATAFRAG(b8489888:11ae1b24:16fddccb:103 -> 1106777:8a98fe14:bc855188:0 #1/[28..28]/[36288..37632) of 40012 L(:1c1 296.589290))
+1798657481.590439 [37]       recv: DATAFRAG(b8489888:11ae1b24:16fddccb:103 -> 1106777:8a98fe14:bc855188:0 #1/[29..29]/[37632..38976) of 40012 L(:1c1 296.589302))
+1798657481.590450 [37]       recv: DATAFRAG(b8489888:11ae1b24:16fddccb:103 -> 1106777:8a98fe14:bc855188:0 #1/[30..30]/[38976..40012) of 40012 L(:1c1 296.589312) => EVERYONE
+1798657481.590544 [37]       recv: HEARTBEAT(#2:1..1 b8489888:11ae1b24:16fddccb:103 -> 1106777:8a98fe14:bc855188:0: 1106777:8a98fe14:bc855188:104@1(sync))
+1798657481.590570 [37]        tev: acknack 1106777:8a98fe14:bc855188:104 -> b8489888:11ae1b24:16fddccb:103: F#2:2/0:
+1798657481.590619 [37]       recv: HEARTBEAT(#3:1..1  L(:1c1 296.589430)b8489888:11ae1b24:16fddccb:103 -> 1106777:8a98fe14:bc855188:104: 1106777:8a98fe14:bc855188:104@1(sync))
+1798657481.788411 [37]       recv: HEARTBEAT(#4:1..1  L(:1c1 296.787248)b8489888:11ae1b24:16fddccb:3c2 -> 1106777:8a98fe14:bc855188:0: 1106777:8a98fe14:bc855188:3c7@1(sync))
+1798657481.788420 [37]       recv: HEARTBEAT(#4:1..1 b8489888:11ae1b24:16fddccb:103 -> 1106777:8a98fe14:bc855188:0: 1106777:8a98fe14:bc855188:104@1(sync))
+1798657481.788470 [37]        tev: acknack 1106777:8a98fe14:bc855188:104 -> b8489888:11ae1b24:16fddccb:103: F#3:2/0:
+1798657481.790863 [37]       recv: HEARTBEAT(#5:1..2 b8489888:11ae1b24:16fddccb:103 -> 1106777:8a98fe14:bc855188:0: 1106777:8a98fe14:bc855188:104@2(sync))
+1798657481.790882 [37]        tev: acknack 1106777:8a98fe14:bc855188:104 -> b8489888:11ae1b24:16fddccb:103: F#4:3/0:
+1798657481.988392 [37]       recv: HEARTBEAT(#5:1..1  L(:1c1 296.987226)b8489888:11ae1b24:16fddccb:3c2 -> 1106777:8a98fe14:bc855188:0: 1106777:8a98fe14:bc855188:3c7@1(sync))
+1798657481.988399 [37]       recv: HEARTBEAT(#6:1..2 b8489888:11ae1b24:16fddccb:103 -> 1106777:8a98fe14:bc855188:0: 1106777:8a98fe14:bc855188:104@2(sync))
+1798657481.988439 [37]        tev: acknack 1106777:8a98fe14:bc855188:104 -> b8489888:11ae1b24:16fddccb:103: F#5:3/0:
+1798657481.991220 [37]       recv: HEARTBEAT(#7:1..3 b8489888:11ae1b24:16fddccb:103 -> 1106777:8a98fe14:bc855188:0: 1106777:8a98fe14:bc855188:104@3(sync))
+1798657481.991234 [37]        tev: acknack 1106777:8a98fe14:bc855188:104 -> b8489888:11ae1b24:16fddccb:103: F#6:4/0:
+1798657482.188532 [37]       recv: HEARTBEAT(#6:1..1  L(:1c1 297.187358)b8489888:11ae1b24:16fddccb:3c2 -> 1106777:8a98fe14:bc855188:0: 1106777:8a98fe14:bc855188:3c7@1(sync))
+1798657482.188541 [37]       recv: HEARTBEAT(#8:1..3 b8489888:11ae1b24:16fddccb:103 -> 1106777:8a98fe14:bc855188:0: 1106777:8a98fe14:bc855188:104@3(sync))
+1798657482.188630 [37]        tev: acknack 1106777:8a98fe14:bc855188:104 -> b8489888:11ae1b24:16fddccb:103: F#7:4/0:
+1798657482.191229 [37]       recv: HEARTBEAT(#9:1..4 b8489888:11ae1b24:16fddccb:103 -> 1106777:8a98fe14:bc855188:0: 1106777:8a98fe14:bc855188:104@4(sync))
+1798657482.191247 [37]        tev: acknack 1106777:8a98fe14:bc855188:104 -> b8489888:11ae1b24:16fddccb:103: F#8:5/0:

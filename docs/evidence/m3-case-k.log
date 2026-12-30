@@ -1,0 +1,43 @@
+# Case K — CycloneDDS as the fragmenter — generated 2026-12-30T19:05:50Z
+A 40000-octet sample from CycloneDDS: its configuration says at what size it fragments, and the Blood subscriber counts the DATA_FRAGs it received — 30 for a sample of 40012 octets at 1344 octets a fragment, the size Blood cuts at too.
+
+## K1: Blood subscriber, Rust publisher, 40000 octets — 2026-12-30T19:05:50Z
+topic=m3-1798657550-27234 DDS_DOMAIN_ID=37 DDS_PUB_COUNT=3
+subscriber: /home/zet/blooddds-lab/bin/blood_large_sub
+  env: DDS_ADDRESS=10.255.255.254 DDS_PARTICIPANT_INDEX=7 DDS_PAYLOAD_BYTES=40000
+publisher:  /home/zet/blooddds-lab/cyclonedds-rust/target/debug/examples/interop_large_pub
+  env: CYCLONEDDS_URI=file:///home/zet/blooddds-lab/cyclonedds-m3.xml DDS_PAYLOAD_BYTES=40000
+publisher exit=0 subscriber exit=0
+--- publisher stdout/stderr
+interop_large_pub: domain 37 topic "m3-1798657550-27234" type LargeTestMessage 3 samples of 40000 octets, RELIABLE VOLATILE KEEP_LAST 16
+interop_large_pub: matched a reader
+interop_large_pub: wrote the marker; holding for 3000 ms
+OK: wrote 3 samples of 40000 octets and the marker
+publisher samples written: 3
+--- subscriber stdout/stderr
+large_sub: domain 37 topic "m3-1798657550-27234" type LargeTestMessage waiting for 3 samples of 40000 octets and the marker, reliability RELIABLE durability VOLATILE history KEEP_LAST 16
+large_sub: writer 0110a848b71ad99a6d95c19400000103
+OK: received all 3 samples of 40000 octets and the marker, in 9 DATA_FRAGs
+subscriber samples validated: 3
+--- CycloneDDS's own configuration, dumped at its start (Verbosity=config): the publisher alone for a second, waiting for no reader
+interop_large_pub alone: exit 1 (TIMEOUT expected: no reader)
+--- the same sample from Blood: the publisher says how many DATA_FRAGs it cut, at blood_dds.FRAGMENT_SIZE (1344)
+
+## K2: Blood subscriber, Blood publisher, 40000 octets — 2026-12-30T19:05:57Z
+topic=m3-1798657557-24144 DDS_DOMAIN_ID=37 DDS_PUB_COUNT=3
+subscriber: /home/zet/blooddds-lab/bin/blood_large_sub
+  env: DDS_ADDRESS=10.255.255.254 DDS_PARTICIPANT_INDEX=7 DDS_PAYLOAD_BYTES=40000
+publisher:  /home/zet/blooddds-lab/bin/blood_large_pub
+  env: DDS_ADDRESS=10.255.255.254 DDS_PARTICIPANT_INDEX=8 DDS_PAYLOAD_BYTES=40000
+publisher exit=0 subscriber exit=0
+--- publisher stdout/stderr
+large_pub: domain 37 topic "m3-1798657557-24144" type LargeTestMessage 3 samples of 40000 octets in 30 DATA_FRAGs each, reliability RELIABLE durability VOLATILE history KEEP_LAST 16
+large_pub: matched a reader
+large_pub: wrote the marker; holding for 3000 ms
+OK: wrote 3 samples of 40000 octets and the marker
+publisher samples written: 3
+--- subscriber stdout/stderr
+large_sub: domain 37 topic "m3-1798657557-24144" type LargeTestMessage waiting for 3 samples of 40000 octets and the marker, reliability RELIABLE durability VOLATILE history KEEP_LAST 16
+large_sub: writer 724618a9d439b11ac368871500000103
+OK: received all 3 samples of 40000 octets and the marker, in 90 DATA_FRAGs
+subscriber samples validated: 3

@@ -1,0 +1,116 @@
+# Case H — Rust publisher -> Blood subscriber with large samples — generated 2026-12-30T19:03:48Z
+CycloneDDS fragments at its own FragmentSize (1344 B by default, the same as Blood's FRAGMENT_SIZE); the Blood subscriber re-assembles and validates every octet.
+
+## H1/5000: Blood subscriber, Rust publisher — 2026-12-30T19:03:48Z
+topic=m3-1798657428-22491 DDS_DOMAIN_ID=37 DDS_PUB_COUNT=3
+subscriber: /home/zet/blooddds-lab/bin/blood_large_sub
+  env: DDS_ADDRESS=10.255.255.254 DDS_PARTICIPANT_INDEX=7 DDS_PAYLOAD_BYTES=5000
+publisher:  /home/zet/blooddds-lab/cyclonedds-rust/target/debug/examples/interop_large_pub
+  env: CYCLONEDDS_URI=file:///home/zet/blooddds-lab/cyclonedds-m3.xml DDS_PAYLOAD_BYTES=5000
+publisher exit=0 subscriber exit=0
+--- publisher stdout/stderr
+interop_large_pub: domain 37 topic "m3-1798657428-22491" type LargeTestMessage 3 samples of 5000 octets, RELIABLE VOLATILE KEEP_LAST 16
+interop_large_pub: matched a reader
+interop_large_pub: wrote the marker; holding for 3000 ms
+OK: wrote 3 samples of 5000 octets and the marker
+publisher samples written: 3
+--- subscriber stdout/stderr
+large_sub: domain 37 topic "m3-1798657428-22491" type LargeTestMessage waiting for 3 samples of 5000 octets and the marker, reliability RELIABLE durability VOLATILE history KEEP_LAST 16
+large_sub: writer 01109310544d9674650dd36c00000103
+OK: received all 3 samples of 5000 octets and the marker, in 0 DATA_FRAGs
+subscriber samples validated: 3
+
+## H2/5000: Blood subscriber, Rust publisher — 2026-12-30T19:03:54Z
+topic=m3-1798657434-27199 DDS_DOMAIN_ID=37 DDS_PUB_COUNT=3
+subscriber: /home/zet/blooddds-lab/bin/blood_large_sub
+  env: DDS_ADDRESS=10.255.255.254 DDS_PARTICIPANT_INDEX=7 DDS_PAYLOAD_BYTES=5000
+publisher:  /home/zet/blooddds-lab/cyclonedds-rust/target/debug/examples/interop_large_pub
+  env: CYCLONEDDS_URI=file:///home/zet/blooddds-lab/cyclonedds-m3.xml DDS_PAYLOAD_BYTES=5000
+publisher exit=0 subscriber exit=0
+--- publisher stdout/stderr
+interop_large_pub: domain 37 topic "m3-1798657434-27199" type LargeTestMessage 3 samples of 5000 octets, RELIABLE VOLATILE KEEP_LAST 16
+interop_large_pub: matched a reader
+interop_large_pub: wrote the marker; holding for 3000 ms
+OK: wrote 3 samples of 5000 octets and the marker
+publisher samples written: 3
+--- subscriber stdout/stderr
+large_sub: domain 37 topic "m3-1798657434-27199" type LargeTestMessage waiting for 3 samples of 5000 octets and the marker, reliability RELIABLE durability VOLATILE history KEEP_LAST 16
+large_sub: writer 01106e85aea6464f3889c72d00000103
+OK: received all 3 samples of 5000 octets and the marker, in 0 DATA_FRAGs
+subscriber samples validated: 3
+
+## H3/5000: Blood subscriber, Rust publisher — 2026-12-30T19:03:59Z
+topic=m3-1798657439-4567 DDS_DOMAIN_ID=37 DDS_PUB_COUNT=3
+subscriber: /home/zet/blooddds-lab/bin/blood_large_sub
+  env: DDS_ADDRESS=10.255.255.254 DDS_PARTICIPANT_INDEX=7 DDS_PAYLOAD_BYTES=5000
+publisher:  /home/zet/blooddds-lab/cyclonedds-rust/target/debug/examples/interop_large_pub
+  env: CYCLONEDDS_URI=file:///home/zet/blooddds-lab/cyclonedds-m3.xml DDS_PAYLOAD_BYTES=5000
+publisher exit=0 subscriber exit=0
+--- publisher stdout/stderr
+interop_large_pub: domain 37 topic "m3-1798657439-4567" type LargeTestMessage 3 samples of 5000 octets, RELIABLE VOLATILE KEEP_LAST 16
+interop_large_pub: matched a reader
+interop_large_pub: wrote the marker; holding for 3000 ms
+OK: wrote 3 samples of 5000 octets and the marker
+publisher samples written: 3
+--- subscriber stdout/stderr
+large_sub: domain 37 topic "m3-1798657439-4567" type LargeTestMessage waiting for 3 samples of 5000 octets and the marker, reliability RELIABLE durability VOLATILE history KEEP_LAST 16
+large_sub: writer 0110643666bdb22b62efa77b00000103
+OK: received all 3 samples of 5000 octets and the marker, in 0 DATA_FRAGs
+subscriber samples validated: 3
+
+## H1/40000: Blood subscriber, Rust publisher — 2026-12-30T19:04:04Z
+topic=m3-1798657444-27271 DDS_DOMAIN_ID=37 DDS_PUB_COUNT=3
+subscriber: /home/zet/blooddds-lab/bin/blood_large_sub
+  env: DDS_ADDRESS=10.255.255.254 DDS_PARTICIPANT_INDEX=7 DDS_PAYLOAD_BYTES=40000
+publisher:  /home/zet/blooddds-lab/cyclonedds-rust/target/debug/examples/interop_large_pub
+  env: CYCLONEDDS_URI=file:///home/zet/blooddds-lab/cyclonedds-m3.xml DDS_PAYLOAD_BYTES=40000
+publisher exit=0 subscriber exit=0
+--- publisher stdout/stderr
+interop_large_pub: domain 37 topic "m3-1798657444-27271" type LargeTestMessage 3 samples of 40000 octets, RELIABLE VOLATILE KEEP_LAST 16
+interop_large_pub: matched a reader
+interop_large_pub: wrote the marker; holding for 3000 ms
+OK: wrote 3 samples of 40000 octets and the marker
+publisher samples written: 3
+--- subscriber stdout/stderr
+large_sub: domain 37 topic "m3-1798657444-27271" type LargeTestMessage waiting for 3 samples of 40000 octets and the marker, reliability RELIABLE durability VOLATILE history KEEP_LAST 16
+large_sub: writer 01104e073b73ff8436f3acc300000103
+OK: received all 3 samples of 40000 octets and the marker, in 9 DATA_FRAGs
+subscriber samples validated: 3
+
+## H2/40000: Blood subscriber, Rust publisher — 2026-12-30T19:04:09Z
+topic=m3-1798657449-26568 DDS_DOMAIN_ID=37 DDS_PUB_COUNT=3
+subscriber: /home/zet/blooddds-lab/bin/blood_large_sub
+  env: DDS_ADDRESS=10.255.255.254 DDS_PARTICIPANT_INDEX=7 DDS_PAYLOAD_BYTES=40000
+publisher:  /home/zet/blooddds-lab/cyclonedds-rust/target/debug/examples/interop_large_pub
+  env: CYCLONEDDS_URI=file:///home/zet/blooddds-lab/cyclonedds-m3.xml DDS_PAYLOAD_BYTES=40000
+publisher exit=0 subscriber exit=0
+--- publisher stdout/stderr
+interop_large_pub: domain 37 topic "m3-1798657449-26568" type LargeTestMessage 3 samples of 40000 octets, RELIABLE VOLATILE KEEP_LAST 16
+interop_large_pub: matched a reader
+interop_large_pub: wrote the marker; holding for 3000 ms
+OK: wrote 3 samples of 40000 octets and the marker
+publisher samples written: 3
+--- subscriber stdout/stderr
+large_sub: domain 37 topic "m3-1798657449-26568" type LargeTestMessage waiting for 3 samples of 40000 octets and the marker, reliability RELIABLE durability VOLATILE history KEEP_LAST 16
+large_sub: writer 0110dc386bdc98825a3b222e00000103
+OK: received all 3 samples of 40000 octets and the marker, in 9 DATA_FRAGs
+subscriber samples validated: 3
+
+## H3/40000: Blood subscriber, Rust publisher — 2026-12-30T19:04:15Z
+topic=m3-1798657455-11243 DDS_DOMAIN_ID=37 DDS_PUB_COUNT=3
+subscriber: /home/zet/blooddds-lab/bin/blood_large_sub
+  env: DDS_ADDRESS=10.255.255.254 DDS_PARTICIPANT_INDEX=7 DDS_PAYLOAD_BYTES=40000
+publisher:  /home/zet/blooddds-lab/cyclonedds-rust/target/debug/examples/interop_large_pub
+  env: CYCLONEDDS_URI=file:///home/zet/blooddds-lab/cyclonedds-m3.xml DDS_PAYLOAD_BYTES=40000
+publisher exit=0 subscriber exit=0
+--- publisher stdout/stderr
+interop_large_pub: domain 37 topic "m3-1798657455-11243" type LargeTestMessage 3 samples of 40000 octets, RELIABLE VOLATILE KEEP_LAST 16
+interop_large_pub: matched a reader
+interop_large_pub: wrote the marker; holding for 3000 ms
+OK: wrote 3 samples of 40000 octets and the marker
+publisher samples written: 3
+--- subscriber stdout/stderr
+large_sub: domain 37 topic "m3-1798657455-11243" type LargeTestMessage waiting for 3 samples of 40000 octets and the marker, reliability RELIABLE durability VOLATILE history KEEP_LAST 16
+large_sub: writer 0110a313b0d9eb99076a620600000103
+OK: received all 3 samples of 40000 octets and the marker, in 9 DATA_FRAGs
+subscriber samples validated: 3

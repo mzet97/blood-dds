@@ -1,0 +1,234 @@
+# M3 laboratory — CycloneDDS 0.11 through cyclonedds-rust as the other side — generated 2026-12-30T19:02:56Z
+## configuration files written by this script
+--- $LAB/cyclonedds-m3.xml
+<?xml version="1.0" encoding="UTF-8"?>
+<CycloneDDS xmlns="https://cdds.io/config">
+  <Domain id="any">
+    <General>
+      <Interfaces>
+        <NetworkInterface address="10.255.255.254"/>
+      </Interfaces>
+    </General>
+    <Discovery>
+      <ParticipantIndex>0</ParticipantIndex>
+      <Peers>
+        <Peer address="udp/10.255.255.254:16674"/>
+      </Peers>
+    </Discovery>
+    
+  </Domain>
+</CycloneDDS>
+--- $LAB/cyclonedds-m3-trace.xml
+<?xml version="1.0" encoding="UTF-8"?>
+<CycloneDDS xmlns="https://cdds.io/config">
+  <Domain id="any">
+    <General>
+      <Interfaces>
+        <NetworkInterface address="10.255.255.254"/>
+      </Interfaces>
+    </General>
+    <Discovery>
+      <ParticipantIndex>0</ParticipantIndex>
+      <Peers>
+        <Peer address="udp/10.255.255.254:16674"/>
+      </Peers>
+    </Discovery>
+    <Tracing><Verbosity>finest</Verbosity><OutputFile>/home/zet/blooddds-lab/trace/m3.log</OutputFile></Tracing>
+  </Domain>
+</CycloneDDS>
+--- $LAB/cyclonedds-m3-config.xml
+<?xml version="1.0" encoding="UTF-8"?>
+<CycloneDDS xmlns="https://cdds.io/config">
+  <Domain id="any">
+    <General>
+      <Interfaces>
+        <NetworkInterface address="10.255.255.254"/>
+      </Interfaces>
+    </General>
+    <Discovery>
+      <ParticipantIndex>0</ParticipantIndex>
+      <Peers>
+        <Peer address="udp/10.255.255.254:16674"/>
+      </Peers>
+    </Discovery>
+    <Tracing><Verbosity>config</Verbosity><OutputFile>/home/zet/blooddds-lab/trace/m3-config.log</OutputFile></Tracing>
+  </Domain>
+</CycloneDDS>
+--- $LAB/cyclonedds-m3-index1.xml
+<?xml version="1.0" encoding="UTF-8"?>
+<CycloneDDS xmlns="https://cdds.io/config">
+  <Domain id="any">
+    <General>
+      <Interfaces>
+        <NetworkInterface address="10.255.255.254"/>
+      </Interfaces>
+    </General>
+    <Discovery>
+      <ParticipantIndex>1</ParticipantIndex>
+      <Peers>
+        <Peer address="udp/10.255.255.254:16660"/>
+      </Peers>
+    </Discovery>
+    
+  </Domain>
+</CycloneDDS>
+
+## clone
+commit e3d368df1b1f3975f2f280d0b260a7a62c77f48a  (expected e3d368df1b1f3975f2f280d0b260a7a62c77f48a)
+vendor/cyclonedds submodule:  5131ff35269f66829d641973b9b2592de5ce4c04 vendor/cyclonedds (0.5.1-2902-g5131ff35) 
+
+## the Rust examples of the large-data cases
+--- diff of the copies against this repository: identical identical
+$ cargo build --locked -p cyclonedds-test-suite --example interop_large_pub --example interop_large_sub
+warning: unused field `readme` in `workspace.package`
+  --> Cargo.toml:33:1
+   |
+33 | readme = "README.md"
+   | ^^^^^^
+   |
+   = note: `cargo::unused_workspace_package_fields` is set to `warn` by default
+help: consider removing the field `workspace.package.readme`
+warning: workspace (manifest) generated 1 warning
+warning: `package.homepage` is redundant with `package.repository`
+  --> cyclonedds-src/Cargo.toml:10:1
+   |
+ 9 | repository.workspace = true
+   | ----------
+10 | homepage.workspace = true
+   | ^^^^^^^^
+   |
+   = note: `cargo::redundant_homepage` is set to `warn` by default
+help: consider removing `package.homepage`
+warning: `cyclonedds-src` (manifest) generated 1 warning
+warning: `package.homepage` is redundant with `package.repository`
+  --> cyclonedds-rust-sys/Cargo.toml:10:1
+   |
+ 9 | repository.workspace = true
+   | ----------
+10 | homepage.workspace = true
+   | ^^^^^^^^
+   |
+   = note: `cargo::redundant_homepage` is set to `warn` by default
+help: consider removing `package.homepage`
+warning: `cyclonedds-rust-sys` (manifest) generated 1 warning
+warning: `package.homepage` is redundant with `package.repository`
+  --> cyclonedds/Cargo.toml:10:1
+   |
+ 9 | repository.workspace = true
+   | ----------
+10 | homepage.workspace = true
+   | ^^^^^^^^
+   |
+   = note: `cargo::redundant_homepage` is set to `warn` by default
+help: consider removing `package.homepage`
+warning: `cyclonedds` (manifest) generated 1 warning
+warning: `package.homepage` is redundant with `package.repository`
+ --> cyclonedds-derive/Cargo.toml:9:1
+  |
+8 | repository.workspace = true
+  | ----------
+9 | homepage.workspace = true
+  | ^^^^^^^^
+  |
+  = note: `cargo::redundant_homepage` is set to `warn` by default
+help: consider removing `package.homepage`
+warning: `cyclonedds-derive` (manifest) generated 1 warning
+warning: `package.homepage` is redundant with `package.repository`
+ --> cyclonedds-cli/Cargo.toml:9:1
+  |
+8 | repository.workspace = true
+  | ----------
+9 | homepage.workspace = true
+  | ^^^^^^^^
+  |
+  = note: `cargo::redundant_homepage` is set to `warn` by default
+help: consider removing `package.homepage`
+warning: `cyclonedds-cli` (manifest) generated 1 warning
+warning: `package.homepage` is redundant with `package.repository`
+ --> cyclonedds-idlc/Cargo.toml:9:1
+  |
+8 | repository.workspace = true
+  | ----------
+9 | homepage.workspace = true
+  | ^^^^^^^^
+  |
+  = note: `cargo::redundant_homepage` is set to `warn` by default
+help: consider removing `package.homepage`
+warning: `cyclonedds-idlc` (manifest) generated 1 warning
+warning: `package.homepage` is redundant with `package.repository`
+ --> cyclonedds-build/Cargo.toml:9:1
+  |
+8 | repository.workspace = true
+  | ----------
+9 | homepage.workspace = true
+  | ^^^^^^^^
+  |
+  = note: `cargo::redundant_homepage` is set to `warn` by default
+help: consider removing `package.homepage`
+warning: `cyclonedds-build` (manifest) generated 1 warning
+warning: cyclonedds-rust-sys@1.2.3: CycloneDDS source: /home/zet/blooddds-lab/cyclonedds-rust/cyclonedds-src/src/cyclonedds (version 11.0.1)
+warning: cyclonedds-rust-sys@1.2.3: ABI probe OK para x86_64-unknown-linux-gnu (2413 bytes de checks)
+   Compiling cyclonedds-test-suite v3.2.2 (/home/zet/blooddds-lab/cyclonedds-rust/cyclonedds-test-suite)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.15s
+[exit 0]
+-rwxr-xr-x 2 zet zet 13180264 Dec 30 16:02 interop_large_pub
+-rw-r--r-- 1 zet zet     4045 Dec 30 16:02 interop_large_pub.d
+-rwxr-xr-x 2 zet zet 13161824 Dec 30 16:02 interop_large_sub
+-rw-r--r-- 1 zet zet     4045 Dec 30 16:02 interop_large_sub.d
+--- ldd interop_large_pub | grep ddsc
+	libddsc.so.11 => /home/zet/blooddds-lab/cyclonedds-rust/target/debug/build/cyclonedds-rust-sys/6fe74d110dd648ea/out/cyclonedds-build/cyclonedds/lib/libddsc.so.11 (0x00007d94bea15000)
+
+## the configuration CycloneDDS runs with (its own dump at startup, in its trace file)
+interop_large_sub with Verbosity=config: exit 1 (a TIMEOUT is expected: nobody writes)
+  Domain/Discovery/MaxAutoParticipantIndex/#text: 99 {}
+  Domain/Discovery/ParticipantIndex/#text: 0 {1}
+  Domain/General/FragmentSize/#text: 1344 B {}
+  Domain/General/MaxMessageSize/#text: 14720 B {}
+  Domain/Internal/AckDelay/#text: 10 ms {}
+  Domain/Internal/AutoReschedNackDelay/#text: 3 s {}
+  Domain/Internal/BurstSize/MaxFragsRexmitSample/#text: 1 {}
+  Domain/Internal/DefragReliableMaxSamples/#text: 16 {}
+  Domain/Internal/HeartbeatInterval/#text: 100 ms {}
+  Domain/Internal/HeartbeatInterval[@max]: 8 s {}
+  Domain/Internal/HeartbeatInterval[@min]: 5 ms {}
+  Domain/Internal/HeartbeatInterval[@minsched]: 20 ms {}
+  Domain/Internal/MaxSampleSize/#text: 2147483647 B {}
+  Domain/Internal/NackDelay/#text: 100 ms {}
+  Domain/Internal/PreEmptiveAckDelay/#text: 10 ms {}
+
+## facts of CycloneDDS the interop with large data depends on, in its source (read-only)
+$ grep -n -E 'STRING\("FragmentSize"' -- src/core/ddsi/src/ddsi__cfgelems.h
+482:  STRING("FragmentSize", NULL, 1, "1344 B",
+$ grep -n -E 'have_seen_heartbeat' -- src/core/ddsi/src/ddsi_receive.c
+102:        if (pwr->have_seen_heartbeat && ddsi_reorder_next_seq (wn->u.not_in_sync.reorder) == ddsi_reorder_next_seq (pwr->reorder))
+1317:  if (!pwr->have_seen_heartbeat)
+1326:    pwr->have_seen_heartbeat = 1;
+1491:  if (!pwr->have_seen_heartbeat)
+1930:  if (!pwr->have_seen_heartbeat && pwr->n_reliable_readers > 0 && ddsi_vendor_is_eclipse (rst->vendor))
+2383:  if (!pwr->have_seen_heartbeat && pwr->n_reliable_readers > 0 && ddsi_vendor_is_eclipse (rst->vendor))
+$ grep -n -E 'gap_end_seq = lastseq \+ 1|ddsi_defrag_notegap \(pwr->defrag, 1, gap_end_seq\)' -- src/core/ddsi/src/ddsi_receive.c
+1321:    gap_end_seq = lastseq + 1;
+1339:  ddsi_defrag_notegap (pwr->defrag, 1, gap_end_seq);
+$ grep -n -E 'm->seq = wr->seq|pretend_everything_acked = true' -- src/core/ddsi/src/ddsi_endpoint_match.c
+790:    pretend_everything_acked = true;
+796:    pretend_everything_acked = true;
+814:    m->seq = wr->seq;
+$ grep -n -E 'min = whcst->min_seq|hb->firstSN = ddsi_to_seqno \(min\)' -- src/core/ddsi/src/ddsi_hbcontrol.c
+402:    min = whcst->min_seq;
+423:  hb->firstSN = ddsi_to_seqno (min);
+$ grep -n -E 'st->min_seq = intv->min|wrinfo->hdepth = |wrinfo->tldepth = ' -- src/core/ddsc/src/dds_whc.c
+431:  wrinfo->hdepth = (qos->history.kind == DDS_HISTORY_KEEP_ALL) ? 0 : (unsigned) qos->history.depth;
+433:    wrinfo->tldepth = 0;
+435:    wrinfo->tldepth = (qos->durability_service.history.kind == DDS_HISTORY_KEEP_ALL) ? 0 : (unsigned) qos->durability_service.history.depth;
+579:    st->min_seq = intv->min;
+$ grep -n -E 'fragmentSize <= 1024 && msg->fragmentSize < rst->gv->config.fragment_size|fragmentSize >= msg->sampleSize|ddsi_vendor_is_eclipse \(rst->vendor\)' -- src/core/ddsi/src/ddsi_receive.c
+479:  if (DDSI_SC_STRICT_P (rst->gv->config) && msg->fragmentSize <= 1024 && msg->fragmentSize < rst->gv->config.fragment_size)
+492:  if (DDSI_SC_STRICT_P (rst->gv->config) && msg->fragmentSize >= msg->sampleSize)
+495:  if ((uint64_t) (msg->fragmentStartingNum + msg->fragmentsInSubmessage - 2) * msg->fragmentSize >= msg->sampleSize)
+1009:  const bool gap_for_already_acked = ddsi_vendor_is_eclipse (rst->vendor) && prd->c.xqos->durability.kind == DDS_DURABILITY_VOLATILE && seqbase <= rn->seq;
+1434:  arg.directed_heartbeat = (dst.entityid.u != DDSI_ENTITYID_UNKNOWN && ddsi_vendor_is_eclipse (rst->vendor));
+1454:  const bool directed_heartbeat = (dst.entityid.u != DDSI_ENTITYID_UNKNOWN && ddsi_vendor_is_eclipse (rst->vendor));
+1930:  if (!pwr->have_seen_heartbeat && pwr->n_reliable_readers > 0 && ddsi_vendor_is_eclipse (rst->vendor))
+2383:  if (!pwr->have_seen_heartbeat && pwr->n_reliable_readers > 0 && ddsi_vendor_is_eclipse (rst->vendor))
+$ grep -n -E 'ddcmn->smhdr.flags \|= DDSI_DATAFRAG_FLAG_INLINE_QOS' -- src/core/ddsi/src/ddsi_transmit.c
+267:      ddcmn->smhdr.flags |= DDSI_DATAFRAG_FLAG_INLINE_QOS;

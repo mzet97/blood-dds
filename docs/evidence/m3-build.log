@@ -1,0 +1,18 @@
+# Blood examples of M3 — built 2026-12-30T19:02:43Z
+BloodDDS commit 36b1e6a  dirty_files=10
+$ blood build blood_dds_examples.large_sub.main -o /home/zet/blooddds-lab/bin/blood_large_sub
+ok: built blood_dds_examples.large_sub.main -> /home/zet/blooddds-lab/bin/blood_large_sub
+[exit 0]
+$ blood build blood_dds_examples.large_pub.main -o /home/zet/blooddds-lab/bin/blood_large_pub
+ok: built blood_dds_examples.large_pub.main -> /home/zet/blooddds-lab/bin/blood_large_pub
+[exit 0]
+$ blood build blood_dds_examples.interop_sub.main -o /home/zet/blooddds-lab/bin/blood_interop_sub
+ok: built blood_dds_examples.interop_sub.main -> /home/zet/blooddds-lab/bin/blood_interop_sub
+[exit 0]
+$ blood build blood_dds_examples.interop_pub.main -o /home/zet/blooddds-lab/bin/blood_interop_pub
+ok: built blood_dds_examples.interop_pub.main -> /home/zet/blooddds-lab/bin/blood_interop_pub
+[exit 0]
+--- readelf -d blood_large_sub | grep NEEDED
+ 0x0000000000000001 (NEEDED)             Shared library: [libc.so.6]
+--- readelf -d blood_large_pub | grep NEEDED
+ 0x0000000000000001 (NEEDED)             Shared library: [libc.so.6]
