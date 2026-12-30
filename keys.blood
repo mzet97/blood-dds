@@ -410,3 +410,117 @@ fn register(mut p: Participant, i: u64, key_hash: [u8; 16], move key: Vec<u8>) {
     }
     p.endpoints[i].registered.push(RegisteredInstance { key_hash, key, alive: true })
 }
+
+/// A writer of a key holder (§ 9.6.4.8, step 4): big-endian CDR with no encapsulation header,
+/// every member aligned to at most four — the octets the KeyHash takes. A type's `TypeSupport.key`
+/// writes the key members with it, in ascending order of their member IDs.
+pub struct KeyWriter {
+    bytes: Vec<u8>
+}
+
+pub fn KeyWriter.new() -> KeyWriter {
+    KeyWriter { bytes: Vec.new<u8>() }
+}
+
+/// Pads to the next multiple of `align`.
+fn key_align(mut w: KeyWriter, align: u64) {
+    while w.bytes.len() % align != 0 {
+        w.bytes.push_byte(0)
+    }
+}
+
+/// An `octet`, a `char` or a `boolean`: one octet, no alignment.
+pub fn KeyWriter.write_u8(mut w: KeyWriter, v: u8) {
+    w.bytes.push_byte(v)
+}
+
+pub fn KeyWriter.write_i8(mut w: KeyWriter, v: i8) {
+    w.bytes.push_byte(v.to_u8())
+}
+
+/// A `short` or `unsigned short`: two octets big-endian, aligned to two.
+pub fn KeyWriter.write_u16(mut w: KeyWriter, v: u16) {
+    key_align(mut w, 2)
+    w.bytes.push_byte((v >> 8).to_u8())
+    w.bytes.push_byte(v.to_u8())
+}
+
+pub fn KeyWriter.write_i16(mut w: KeyWriter, v: i16) {
+    KeyWriter.write_u16(mut w, v.to_u16())
+}
+
+/// A `long`, `unsigned long`, `float` or an enumerator: four octets big-endian, aligned to four.
+pub fn KeyWriter.write_u32(mut w: KeyWriter, v: u32) {
+    key_align(mut w, 4)
+    w.bytes.push_byte((v >> 24).to_u8())
+    w.bytes.push_byte((v >> 16).to_u8())
+    w.bytes.push_byte((v >> 8).to_u8())
+    w.bytes.push_byte(v.to_u8())
+}
+
+pub fn KeyWriter.write_i32(mut w: KeyWriter, v: i32) {
+    KeyWriter.write_u32(mut w, v.to_u32())
+}
+
+pub fn KeyWriter.write_bool(mut w: KeyWriter, v: bool) {
+    KeyWriter.write_u8(mut w, if v { 1 } else { 0 })
+}
+
+/// A `long long`, `unsigned long long` or `double`: eight octets big-endian, aligned to four —
+/// the maximum alignment of PLAIN_CDR2, where XCDR1 would align to eight.
+pub fn KeyWriter.write_u64(mut w: KeyWriter, v: u64) {
+    key_align(mut w, 4)
+    let i: u64 = 0
+    while i < 8 {
+        w.bytes.push_byte(((v >> (56 - 8 * i)) & 0xff).to_u8())
+        i += 1
+    }
+}
+
+pub fn KeyWriter.write_i64(mut w: KeyWriter, v: i64) {
+    KeyWriter.write_u64(mut w, v.to_u64())
+}
+
+/// A bounded string: its length with the terminator, the octets, the terminator — refused above
+/// the bound, as the CDR package refuses it.
+pub fn KeyWriter.write_string(mut w: KeyWriter, s: str, bound: u64) -> Result<(), blood_cdr.Error> {
+    if s.len() + 1 > bound {
+        return .Err(blood_cdr.Error.BoundExceeded { at: w.bytes.len(), len: s.len() + 1, bound })
+    }
+    KeyWriter.write_u32(mut w, (s.len() + 1).to_u32())
+    w.bytes.push_str(s)
+    w.bytes.push_byte(0)
+    .Ok(())
+}
+
+/// The octets written.
+pub fn KeyWriter.into_vec(move w: KeyWriter) -> Vec<u8> {
+    w.bytes
+}
+
+/// How the typed layer reads the key of a sample for the core: the two pure functions of a
+/// `KeyCodec`, built from a type's `TypeSupport`.
+pub fn codec_of<T: TypeSupport>() -> KeyCodec {
+    KeyCodec {
+        key_of: { (b: Vec<u8>) -> Result<Vec<u8>, str> => typed_key_of<T>(b) },
+        from_key: { (b: Vec<u8>) -> Result<Vec<u8>, str> => typed_key_from<T>(b) },
+    }
+}
+
+/// The key holder of an encoded value of `T`.
+pub fn typed_key_of<T: TypeSupport>(bytes: Vec<u8>) -> Result<Vec<u8>, str> {
+    let value: Result<T, str> = T.decode(bytes)
+    match value {
+        .Ok(v) => T.key(v),
+        .Err(m) => .Err(m),
+    }
+}
+
+/// The key holder of a key-only payload of `T`: the encapsulation header and the key members.
+pub fn typed_key_from<T: TypeSupport>(bytes: Vec<u8>) -> Result<Vec<u8>, str> {
+    let value: Result<T, str> = T.from_key(bytes)
+    match value {
+        .Ok(v) => T.key(v),
+        .Err(m) => .Err(m),
+    }
+}

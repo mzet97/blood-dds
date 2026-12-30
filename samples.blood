@@ -198,8 +198,9 @@ pub fn Participant.get_key_value(p: Participant, writer: blood_rtps.Guid, key_ha
     .None
 }
 
-/// Takes the samples of `reader`, oldest first. The queue is emptied; the samples are NOT_READ
-/// whatever their `read` said; an instance nobody writes that held no other sample is reclaimed.
+/// Takes the samples of `reader`, oldest first, with their `SampleInfo` state taken down: a
+/// sample a read returned before is READ (§ 2.2.2.5.1.2). The queue is emptied; an instance
+/// nobody writes that held no other sample is reclaimed.
 pub fn Participant.take(mut p: Participant, reader: blood_rtps.Guid) -> Result<Vec<RawSample>, str> {
     let i = match Participant.endpoint(p, reader) {
         .Some(i) => i,
@@ -210,9 +211,6 @@ pub fn Participant.take(mut p: Participant, reader: blood_rtps.Guid) -> Result<V
     }
     snapshot(mut p, i)
     let out = std.mem.take(mut p.endpoints[i].queue)
-    for s in mut out {
-        s.read = false
-    }
     reclaim_instances(mut p, i)
     .Ok(out)
 }
@@ -231,6 +229,9 @@ pub fn Participant.read(mut p: Participant, reader: blood_rtps.Guid) -> Result<V
     let out: Vec<RawSample> = Vec.new<RawSample>()
     for s in p.endpoints[i].queue {
         out.push(clone_sample(s))
+    }
+    for s in mut out {
+        s.read = true
     }
     mark_read(mut p, i)
     .Ok(out)
@@ -251,7 +252,7 @@ pub fn clone_sample(s: RawSample) -> RawSample {
         no_writers_generation_count: s.no_writers_generation_count,
         latest_disposed_generation_count: s.latest_disposed_generation_count,
         latest_no_writers_generation_count: s.latest_no_writers_generation_count,
-        read: true,
+        read: s.read,
         received_at_ns: s.received_at_ns,
     }
 }

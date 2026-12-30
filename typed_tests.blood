@@ -64,6 +64,18 @@ fn echo(n: i32) -> Echo {
     Echo { value: n, text: "echo $n" }
 }
 
+/// The value of a sample that carries one; an empty one otherwise, after failing.
+fn val(move s: Sample<Echo>) -> Echo {
+    let d = s.data
+    match d {
+        .Some(v) => v,
+        .None => {
+            assert false
+            echo(0)
+        },
+    }
+}
+
 test "a topic names its type, and a type round trips through CDR; a CDR error has a text" {
     let topic = Topic.new<Echo>(move "rt-typed")
     assert topic.name == "rt-typed"
@@ -157,9 +169,17 @@ test "a typed writer and reader find each other, exchange decoded samples, and r
         let got = typed_collect<Echo>(mut b, reader, 3, std.sys.Clock.now() + 5_000_000_000)
         assert got.len() == 3
         for i in 0..3 {
-            assert got[i].data.value == ((i + 1) * 11).to_i32()
-            assert got[i].data.text == "echo ${got[i].data.value}"
+            let v = val(got[i].clone())
+            assert v.value == ((i + 1) * 11).to_i32()
+            assert v.text == "echo ${v.value}"
             assert got[i].info.publication_handle == writer.guid
+            assert got[i].info.valid_data
+            assert got[i].info.sample_state == blood_dds.SampleStateKind.NOT_READ
+            assert got[i].info.instance_state == blood_dds.InstanceStateKind.ALIVE
+            assert got[i].info.sample_rank == 0
+            assert got[i].info.generation_rank == 0
+            assert got[i].info.absolute_generation_rank == 0
+            assert got[i].info.instance_handle is .None
         }
         // read keeps what it shows; take empties the queue
         for n in 4..=5 {
@@ -182,7 +202,8 @@ test "a typed writer and reader find each other, exchange decoded samples, and r
                 return
             },
         }
-        assert taken.len() == 2 && taken[1].data.value == 55
+        assert taken.len() == 2 && val(taken[1].clone()).value == 55
+        assert taken[0].info.sample_state == blood_dds.SampleStateKind.READ
         let empty = match DomainParticipant.take<Echo>(mut b, reader) {
             .Ok(s) => s,
             .Err(m) => {

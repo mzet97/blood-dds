@@ -34,7 +34,13 @@ priv fn take_sample(mut s: Progress, sample: blood_dds.Sample<blood_dds_examples
         s.writer = .Some(sample.info.publication_handle)
         blood_dds_examples.interop.say("large_sub: writer ${blood_rtps.Guid.text(sample.info.publication_handle)}")?
     }
-    let m = sample.data
+    let m = match sample.data {
+        .Some(v) => v,
+        .None => {
+            s.rejections.push("a sample that carries no value (valid_data false)")
+            return
+        },
+    }
     if m.id == -1 {
         s.marker = true
         if m.data.len() != 0 {

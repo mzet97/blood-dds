@@ -1,0 +1,367 @@
+namespace blood_dds
+
+// The typed API with a keyed type, on real sockets: `Reading` has `sensor` as its key. Two
+// instances through a writer and a reader, what each sample says about itself, and register,
+// lookup, get_key_value, dispose and unregister (DDS 1.4 §§ 2.2.2.4.2, 2.2.2.5).
+
+/// `struct Reading { @key long sensor; long centi_celsius; };`
+@derive(Copy)
+pub struct Reading {
+    pub sensor: i32
+    pub centi_celsius: i32
+}
+
+fn reading_decode(bytes: Vec<u8>) -> Result<Reading, blood_cdr.Error> {
+    try {
+        let r = blood_cdr.Reader.new(bytes)?
+        let sensor = r.read_i32()?
+        let centi_celsius = r.read_i32()?
+        Reading { sensor, centi_celsius }
+    }
+}
+
+fn reading_key_decode(bytes: Vec<u8>) -> Result<Reading, blood_cdr.Error> {
+    try {
+        let r = blood_cdr.Reader.new(bytes)?
+        let sensor = r.read_i32()?
+        Reading { sensor, centi_celsius: 0 }
+    }
+}
+
+impl TypeSupport for Reading {
+    fn type_name() -> str {
+        "Reading"
+    }
+    fn encode(value: Reading) -> Result<Vec<u8>, str> {
+        let w = blood_cdr.Writer.new(.LittleEndian)
+        w.write_i32(value.sensor)
+        w.write_i32(value.centi_celsius)
+        .Ok(w.into_vec())
+    }
+    fn decode(bytes: Vec<u8>) -> Result<Reading, str> {
+        blood_dds.or_cdr_text(move reading_decode(bytes))
+    }
+    fn is_keyed() -> bool {
+        true
+    }
+    fn key(value: Reading) -> Result<Vec<u8>, str> {
+        let w = KeyWriter.new()
+        KeyWriter.write_i32(mut w, value.sensor)
+        .Ok(KeyWriter.into_vec(move w))
+    }
+    fn from_key(bytes: Vec<u8>) -> Result<Reading, str> {
+        blood_dds.or_cdr_text(move reading_key_decode(bytes))
+    }
+}
+
+/// RELIABLE, VOLATILE, KEEP_LAST 2 per instance.
+fn keyed_qos() -> Qos {
+    Qos { reliable: true, transient_local: false, depth: 2 }
+}
+
+fn reading(sensor: i32, centi_celsius: i32) -> Reading {
+    Reading { sensor, centi_celsius }
+}
+
+/// The handle of `sensor`, as the typed API names the instance.
+fn handle_of_sensor(sensor: i32) -> InstanceHandle {
+    InstanceHandle { key_hash: key_hash_of([0u8, 0, 0, sensor.to_u8()]) }
+}
+
+fn value_of(move s: Sample<Reading>) -> Reading {
+    match s.data {
+        .Some(v) => v,
+        .None => {
+            assert false
+            reading(0, 0)
+        },
+    }
+}
+
+fn handle_of_sample(s: SampleInfo) -> InstanceHandle {
+    match s.instance_handle {
+        .Some(h) => h,
+        .None => {
+            assert false
+            handle_of_sensor(0)
+        },
+    }
+}
+
+/// Writes one reading; a failure fails the test.
+fn send_reading(mut p: DomainParticipant, writer: DataWriter<Reading>, value: Reading) needs { std.sys.Net } {
+    match DomainParticipant.write<Reading>(mut p, writer, value) {
+        .Ok(_) => (),
+        .Err(m) => assert m == "",
+    }
+}
+
+test "KeyWriter serializes a key holder big-endian, aligned to at most four, as the KeyHash takes it (§ 9.6.4.8)" {
+    let w = KeyWriter.new()
+    KeyWriter.write_u8(mut w, 0x01)
+    // a two-octet member after an octet: one of padding
+    KeyWriter.write_u16(mut w, 0x0203)
+    KeyWriter.write_u32(mut w, 0x04050607)
+    // eight octets, aligned to four — where XCDR1 would align to eight
+    KeyWriter.write_u64(mut w, 0x0102030405060708)
+    let written = KeyWriter.write_string(mut w, "abc", 8)
+    assert written is .Ok(_)
+    let bytes = KeyWriter.into_vec(move w)
+    assert std.bytes.eq(bytes, [0x01u8, 0x00, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x00, 0x00, 0x00, 0x04, 0x61, 0x62, 0x63, 0x00].to_vec())
+    // 24 octets: above sixteen, the KeyHash is the MD5 of them
+    assert same_hash(key_hash_of(bytes), [0x93u8, 0x7e, 0xa5, 0xe1, 0x4b, 0x96, 0x93, 0x93, 0xe3, 0x53, 0x41, 0xb0, 0x1e, 0xd6, 0x63, 0x9e])
+    // a string above the bound is refused, as the CDR package refuses it
+    let v = KeyWriter.new()
+    KeyWriter.write_u16(mut v, 1)
+    match KeyWriter.write_string(mut v, "123456789", 8) {
+        .Ok(_) => assert false,
+        .Err(e) => assert blood_dds.cdr_error(e) == "bound exceeded: 10 octets for a string of at most 8",
+    }
+    // a key of at most sixteen octets is its own KeyHash, padded with zeros
+    let k = KeyWriter.new()
+    KeyWriter.write_i32(mut k, 7)
+    assert same_hash(key_hash_of(KeyWriter.into_vec(move k)), [0u8, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+}
+
+test "a keyed type takes the WITH_KEY kinds; two instances are told apart by their handles, the depth counts per instance, and the ranks follow § 2.2.2.5.1.6" {
+    provide { std.sys.Host } {
+        let no_peers_a: Vec<blood_rtps.Locator> = []
+        let a = match DomainParticipant.open(rt_opts(8), move no_peers_a) {
+            .Ok(p) => p,
+            .Err(m) => {
+                assert m == ""
+                return
+            },
+        }
+        defer DomainParticipant.close(move a)
+        let no_peers_b: Vec<blood_rtps.Locator> = []
+        let b = match DomainParticipant.open(rt_opts(9), move no_peers_b) {
+            .Ok(p) => p,
+            .Err(m) => {
+                assert m == ""
+                return
+            },
+        }
+        defer DomainParticipant.close(move b)
+        let a_meta = a.core.metatraffic
+        let b_meta = b.core.metatraffic
+        a.core.peers.push(b_meta)
+        b.core.peers.push(a_meta)
+
+        let publisher = a.create_publisher()
+        let writer = match publisher.create_writer<Reading>(mut a, move Topic.new<Reading>(move "rt-keyed"), keyed_qos()) {
+            .Ok(w) => w,
+            .Err(m) => {
+                assert m == ""
+                return
+            },
+        }
+        // the kinds of Table 9.1 for a type with a key: writer 0x02, reader 0x07
+        assert writer.guid.entity_id.kind == blood_rtps.USER_WRITER_WITH_KEY
+        let subscriber = b.create_subscriber()
+        let reader = match subscriber.create_reader<Reading>(mut b, move Topic.new<Reading>(move "rt-keyed"), keyed_qos()) {
+            .Ok(r) => r,
+            .Err(m) => {
+                assert m == ""
+                return
+            },
+        }
+        assert reader.guid.entity_id.kind == blood_rtps.USER_READER_WITH_KEY
+        announce_and_answer(mut a, mut b)
+        assert DomainParticipant.wait_for_writer(mut a, writer, 5_000_000_000)
+        assert DomainParticipant.wait_for_reader(mut b, reader, 5_000_000_000)
+
+        // Three writes of instance 7 and one of instance 8: depth 2 keeps the last two of 7
+        // and the one of 8 — three samples, where a single queue of depth 2 would keep two.
+        send_reading(mut a, writer, reading(7, 20))
+        send_reading(mut a, writer, reading(7, 21))
+        send_reading(mut a, writer, reading(7, 22))
+        send_reading(mut a, writer, reading(8, 30))
+        let got = typed_collect<Reading>(mut b, reader, 3, std.sys.Clock.now() + 5_000_000_000)
+        assert got.len() == 3
+        assert value_of(got[0].clone()).centi_celsius == 21
+        assert value_of(got[1].clone()).centi_celsius == 22
+        assert value_of(got[2].clone()).centi_celsius == 30
+        // the first of instance 7 has one sample of its instance after it; the rest none
+        assert got[0].info.sample_rank == 1 && got[1].info.sample_rank == 0 && got[2].info.sample_rank == 0
+        assert got[0].info.generation_rank == 0 && got[0].info.absolute_generation_rank == 0
+        for i in 0..3 {
+            assert got[i].info.valid_data
+            assert got[i].info.instance_state == blood_dds.InstanceStateKind.ALIVE
+            assert got[i].info.view_state == blood_dds.ViewStateKind.NEW
+            assert got[i].info.sample_state == blood_dds.SampleStateKind.NOT_READ
+            assert got[i].info.publication_handle == writer.guid
+            assert got[i].info.disposed_generation_count == 0 && got[i].info.no_writers_generation_count == 0
+        }
+        assert same_hash(handle_of_sample(got[0].info).key_hash, handle_of_sensor(7).key_hash)
+        assert same_hash(handle_of_sample(got[1].info).key_hash, handle_of_sensor(7).key_hash)
+        assert same_hash(handle_of_sample(got[2].info).key_hash, handle_of_sensor(8).key_hash)
+        // seen once: a later sample of instance 8 is not a new view of it
+        send_reading(mut a, writer, reading(8, 31))
+        let later = typed_collect<Reading>(mut b, reader, 1, std.sys.Clock.now() + 5_000_000_000)
+        assert later.len() == 1
+        assert value_of(later[0].clone()).centi_celsius == 31
+        assert later[0].info.view_state == blood_dds.ViewStateKind.NOT_NEW
+        assert later[0].info.instance_state == blood_dds.InstanceStateKind.ALIVE
+    }
+}
+
+test "register, lookup, get_key_value, dispose and unregister through the typed API: the reader's samples tell the states (§§ 2.2.2.4.2.5–13, 2.2.2.5.1.3, 2.2.2.5.1.8)" {
+    provide { std.sys.Host } {
+        let no_peers_a: Vec<blood_rtps.Locator> = []
+        let a = match DomainParticipant.open(rt_opts(11), move no_peers_a) {
+            .Ok(p) => p,
+            .Err(m) => {
+                assert m == ""
+                return
+            },
+        }
+        defer DomainParticipant.close(move a)
+        let no_peers_b: Vec<blood_rtps.Locator> = []
+        let b = match DomainParticipant.open(rt_opts(12), move no_peers_b) {
+            .Ok(p) => p,
+            .Err(m) => {
+                assert m == ""
+                return
+            },
+        }
+        defer DomainParticipant.close(move b)
+        let a_meta = a.core.metatraffic
+        let b_meta = b.core.metatraffic
+        a.core.peers.push(b_meta)
+        b.core.peers.push(a_meta)
+
+        let publisher = a.create_publisher()
+        let writer = match publisher.create_writer<Reading>(mut a, move Topic.new<Reading>(move "rt-keyed-life"), keyed_qos()) {
+            .Ok(w) => w,
+            .Err(m) => {
+                assert m == ""
+                return
+            },
+        }
+        let subscriber = b.create_subscriber()
+        let reader = match subscriber.create_reader<Reading>(mut b, move Topic.new<Reading>(move "rt-keyed-life"), keyed_qos()) {
+            .Ok(r) => r,
+            .Err(m) => {
+                assert m == ""
+                return
+            },
+        }
+        announce_and_answer(mut a, mut b)
+        assert DomainParticipant.wait_for_writer(mut a, writer, 5_000_000_000)
+        assert DomainParticipant.wait_for_reader(mut b, reader, 5_000_000_000)
+
+        // register is local and idempotent; lookup does not register; the key comes back as a value
+        assert DomainParticipant.lookup_instance<Reading>(a, writer, reading(7, 0)) is .None
+        let h7 = match DomainParticipant.register_instance<Reading>(mut a, writer, reading(7, 0)) {
+            .Ok(h) => h,
+            .Err(m) => {
+                assert m == ""
+                return
+            },
+        }
+        let again7 = match DomainParticipant.register_instance<Reading>(mut a, writer, reading(7, 99)) {
+            .Ok(h) => h,
+            .Err(m) => {
+                assert m == ""
+                return
+            },
+        }
+        assert same_hash(h7.key_hash, handle_of_sensor(7).key_hash) && same_hash(again7.key_hash, h7.key_hash)
+        assert DomainParticipant.lookup_instance<Reading>(a, writer, reading(7, 0)) is .Some(_)
+        assert DomainParticipant.lookup_instance<Reading>(a, writer, reading(8, 0)) is .None
+        match DomainParticipant.get_key_value<Reading>(a, writer, h7) {
+            .Ok(k) => assert k.sensor == 7 && k.centi_celsius == 0,
+            .Err(m) => assert m == "",
+        }
+        match DomainParticipant.get_key_value<Reading>(a, writer, handle_of_sensor(9)) {
+            .Ok(_) => assert false,
+            .Err(m) => assert m == "Reading: the handle names no registered instance",
+        }
+
+        // a write, then a dispose: the reader gets the value and then a sample without one
+        send_reading(mut a, writer, reading(7, 20))
+        match DomainParticipant.dispose<Reading>(mut a, writer, reading(7, 0)) {
+            .Ok(_) => (),
+            .Err(m) => {
+                assert m == ""
+                return
+            },
+        }
+        let gone = typed_collect<Reading>(mut b, reader, 2, std.sys.Clock.now() + 5_000_000_000)
+        assert gone.len() == 2
+        assert value_of(gone[0].clone()).centi_celsius == 20 && gone[0].info.valid_data
+        assert !gone[1].info.valid_data
+        assert gone[1].data is .None
+        // the state is the one at the collection: disposed for both samples of the instance
+        // (§ 2.2.2.5.1.3), and the view is NEW for both, the instance never having been seen
+        assert gone[0].info.instance_state == blood_dds.InstanceStateKind.NOT_ALIVE_DISPOSED
+        assert gone[1].info.instance_state == blood_dds.InstanceStateKind.NOT_ALIVE_DISPOSED
+        assert gone[0].info.view_state == blood_dds.ViewStateKind.NEW && gone[1].info.view_state == blood_dds.ViewStateKind.NEW
+        assert same_hash(handle_of_sample(gone[1].info).key_hash, h7.key_hash)
+        assert gone[1].info.publication_handle == writer.guid
+        // the first sample of the instance has the dispose after it in the collection
+        assert gone[0].info.sample_rank == 1 && gone[1].info.sample_rank == 0
+
+        // reborn: ALIVE, NEW, the disposed generation is one
+        send_reading(mut a, writer, reading(7, 24))
+        let back = typed_collect<Reading>(mut b, reader, 1, std.sys.Clock.now() + 5_000_000_000)
+        assert back.len() == 1
+        assert value_of(back[0].clone()).centi_celsius == 24
+        assert back[0].info.instance_state == blood_dds.InstanceStateKind.ALIVE
+        assert back[0].info.view_state == blood_dds.ViewStateKind.NEW
+        assert back[0].info.disposed_generation_count == 1 && back[0].info.no_writers_generation_count == 0
+
+        // unregistering the live instance 7 disposes it as well (§ 2.2.3.21): the registration ends
+        match DomainParticipant.unregister_instance<Reading>(mut a, writer, reading(7, 0)) {
+            .Ok(_) => (),
+            .Err(m) => {
+                assert m == ""
+                return
+            },
+        }
+        assert DomainParticipant.lookup_instance<Reading>(a, writer, reading(7, 0)) is .None
+        let out = typed_collect<Reading>(mut b, reader, 1, std.sys.Clock.now() + 5_000_000_000)
+        assert out.len() == 1
+        assert !out[0].info.valid_data && out[0].data is .None
+        assert out[0].info.instance_state == blood_dds.InstanceStateKind.NOT_ALIVE_DISPOSED
+        assert out[0].info.view_state == blood_dds.ViewStateKind.NOT_NEW
+        // nothing else is waiting
+        let empty = typed_collect<Reading>(mut b, reader, 1, std.sys.Clock.now())
+        assert empty.len() == 0
+    }
+}
+
+test "a type without a key names itself when asked for a key operation" {
+    provide { std.sys.Host } {
+        let no_peers: Vec<blood_rtps.Locator> = []
+        let a = match DomainParticipant.open(rt_opts(13), move no_peers) {
+            .Ok(p) => p,
+            .Err(m) => {
+                assert m == ""
+                return
+            },
+        }
+        defer DomainParticipant.close(move a)
+        let publisher = a.create_publisher()
+        let writer = match publisher.create_writer<Echo>(mut a, move Topic.new<Echo>(move "tk-plain"), keyed_qos()) {
+            .Ok(w) => w,
+            .Err(m) => {
+                assert m == ""
+                return
+            },
+        }
+        // the NO_KEY kinds, as before
+        assert writer.guid.entity_id.kind == blood_rtps.USER_WRITER_NO_KEY
+        match DomainParticipant.register_instance<Echo>(mut a, writer, echo(1)) {
+            .Ok(_) => assert false,
+            .Err(m) => assert m == "Echo: the type has no key",
+        }
+        assert DomainParticipant.lookup_instance<Echo>(a, writer, echo(1)) is .None
+        assert Reading.is_keyed() && !Echo.is_keyed()
+        match Reading.key(reading(7, 0)) {
+            .Ok(k) => assert std.bytes.eq(k, [0u8, 0, 0, 7].to_vec()),
+            .Err(m) => assert m == "",
+        }
+    }
+}

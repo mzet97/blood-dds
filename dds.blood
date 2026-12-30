@@ -7,11 +7,56 @@ namespace blood_dds
 
 /// What a user type gives the library: the name announced in SEDP as `PID_TYPE_NAME` — the
 /// IDL name, as the peers' IDL compiler announces it — and the CDR encoding of one value.
-/// Both directions report a failure as text.
+/// Both directions report a failure as text. A type with a key says so and adds two more: the
+/// key holder of a value, written with `KeyWriter` as the KeyHash takes it (RTPS 2.5 § 9.6.4.8),
+/// and a value from a key-only payload. A type without a key keeps the defaults.
 pub trait TypeSupport {
     fn type_name() -> str
     fn encode(value: Self) -> Result<Vec<u8>, str>
     fn decode(bytes: Vec<u8>) -> Result<Self, str>
+    /// True when the type has key members: its writers and readers take the WITH_KEY kinds.
+    fn is_keyed() -> bool {
+        false
+    }
+    /// The key holder of `value`: the key members alone, in ascending order of their member IDs,
+    /// as `KeyWriter` serializes them. A failure is text.
+    fn key(value: Self) -> Result<Vec<u8>, str> {
+        .Err("${Self.type_name()}: the type has no key")
+    }
+    /// A value whose key members are those of a key-only payload — the encapsulation header and
+    /// the key members, in the byte order the header announces — the other members at their
+    /// default. What a dispose or an unregister carries (§ 8.7.4).
+    fn from_key(bytes: Vec<u8>) -> Result<Self, str> {
+        .Err("${Self.type_name()}: the type has no key")
+    }
+}
+
+/// The sample_state of a sample (§ 2.2.2.5.1.2): READ once a read returned it.
+@derive(Copy, Eq, Show)
+pub enum SampleStateKind {
+    READ,
+    NOT_READ,
+}
+
+/// The view_state of an instance relative to the reader (§ 2.2.2.5.1.8).
+@derive(Copy, Eq, Show)
+pub enum ViewStateKind {
+    NEW,
+    NOT_NEW,
+}
+
+/// The instance_state of an instance (§ 2.2.2.5.1.3).
+@derive(Copy, Eq, Show)
+pub enum InstanceStateKind {
+    ALIVE,
+    NOT_ALIVE_DISPOSED,
+    NOT_ALIVE_NO_WRITERS,
+}
+
+/// An instance, as the typed API names it: the KeyHash of its key (§ 2.2.2.4.2.5).
+@derive(Copy, Eq, Show)
+pub struct InstanceHandle {
+    pub key_hash: [u8; 16]
 }
 
 /// The text of a CDR error, for the implementers of `TypeSupport`.
@@ -48,16 +93,37 @@ pub fn Topic.new<T: TypeSupport>(move name: str) -> Topic<T> {
     Topic { name, type_name: T.type_name() }
 }
 
-/// What a sample says about itself (DDS 1.4 § 2.2.2.5.4): in this release, who wrote it.
-@derive(Copy)
+/// What a sample says about itself (DDS 1.4 § 2.2.2.5.5), taken down when the collection that
+/// returns it was made: the states of the sample and of its instance, the generation counts at
+/// its arrival and the ranks within the collection (§ 2.2.2.5.1.6), who wrote it and whether it
+/// carries a value.
+@derive(Copy, Eq)
 pub struct SampleInfo {
+    pub sample_state: SampleStateKind
+    pub view_state: ViewStateKind
+    pub instance_state: InstanceStateKind
+    /// How many times the instance had become ALIVE again after a dispose when the sample
+    /// arrived, and after losing every writer.
+    pub disposed_generation_count: i32
+    pub no_writers_generation_count: i32
+    /// The samples of the same instance that follow this one in the returned collection.
+    pub sample_rank: i32
+    /// The generations between this sample and the latest sample of its instance in the
+    /// collection, and in the reader.
+    pub generation_rank: i32
+    pub absolute_generation_rank: i32
+    /// The instance, for a type with a key.
+    pub instance_handle: Option<InstanceHandle>
     /// The GUID of the writer that wrote the sample.
     pub publication_handle: blood_rtps.Guid
+    /// False for a sample that only tells of a change of instance state: `data` is None then.
+    pub valid_data: bool
 }
 
-/// One value of type `T` as a reader returns it.
+/// One sample of type `T` as a reader returns it: the value when it carries one, and what it
+/// says about itself.
 pub struct Sample<T: TypeSupport> {
-    pub data: T
+    pub data: Option<T>
     pub info: SampleInfo
 }
 
@@ -93,9 +159,16 @@ pub fn DomainParticipant.create_subscriber(p: DomainParticipant) -> Subscriber {
     Subscriber { participant: Participant.guid(p.core) }
 }
 
-/// Creates a writer of `topic` on the participant and announces it to every known peer.
+/// Creates a writer of `topic` on the participant and announces it to every known peer: with
+/// the WITH_KEY kind when the type has a key.
 pub fn DomainParticipant.create_writer<T: TypeSupport>(mut p: DomainParticipant, move topic: Topic<T>, qos: Qos) -> Result<DataWriter<T>, str> needs { std.sys.Net } {
-    let (guid, datagrams) = match Participant.add_writer(mut p.core, topic.name.clone(), topic.type_name.clone(), qos) {
+    let name = topic.type_name.clone()
+    let created = if T.is_keyed() {
+        Participant.add_keyed_writer(mut p.core, topic.name.clone(), name, qos)
+    } else {
+        Participant.add_writer(mut p.core, topic.name.clone(), name, qos)
+    }
+    let (guid, datagrams) = match created {
         .Ok(pair) => pair,
         .Err(m) => return .Err(m),
     }
@@ -103,9 +176,17 @@ pub fn DomainParticipant.create_writer<T: TypeSupport>(mut p: DomainParticipant,
     .Ok(DataWriter { guid, topic })
 }
 
-/// Creates a reader of `topic` on the participant and announces it to every known peer.
+/// Creates a reader of `topic` on the participant and announces it to every known peer: with
+/// the WITH_KEY kind when the type has a key, reading the key of a sample that arrives without
+/// its KeyHash through the type's `TypeSupport`.
 pub fn DomainParticipant.create_reader<T: TypeSupport>(mut p: DomainParticipant, move topic: Topic<T>, qos: Qos) -> Result<DataReader<T>, str> needs { std.sys.Net } {
-    let (guid, datagrams) = match Participant.add_reader(mut p.core, topic.name.clone(), topic.type_name.clone(), qos) {
+    let name = topic.type_name.clone()
+    let created = if T.is_keyed() {
+        Participant.add_keyed_reader(mut p.core, topic.name.clone(), name, qos, codec_of<T>())
+    } else {
+        Participant.add_reader(mut p.core, topic.name.clone(), name, qos)
+    }
+    let (guid, datagrams) = match created {
         .Ok(pair) => pair,
         .Err(m) => return .Err(m),
     }
@@ -121,13 +202,35 @@ pub fn Subscriber.create_reader<T: TypeSupport>(subscriber: Subscriber, mut p: D
     DomainParticipant.create_reader<T>(mut p, move topic, qos)
 }
 
-/// Encodes `value` and writes it from `writer` to every matched reader.
+/// The key holder of `value`, when the type has a key; None otherwise.
+fn key_holder<T: TypeSupport>(value: T) -> Result<Option<Vec<u8>>, str> {
+    if T.is_keyed() {
+        match T.key(value) {
+            .Ok(k) => .Ok(.Some(k)),
+            .Err(m) => .Err("${T.type_name()}: cannot serialize the key: $m"),
+        }
+    } else {
+        .Ok(.None)
+    }
+}
+
+/// Encodes `value` and writes it from `writer` to every matched reader. For a type with a key
+/// the instance of `value` is registered first — implicitly, as § 2.2.2.4.2.5 allows — and the
+/// DATA carries the KeyHash.
 pub fn DomainParticipant.write<T: TypeSupport>(mut p: DomainParticipant, writer: DataWriter<T>, value: T) -> Result<(), str> needs { std.sys.Net } {
     let payload = match T.encode(value) {
         .Ok(b) => b,
         .Err(m) => return .Err("${writer.topic.type_name}: cannot encode: $m"),
     }
-    let datagrams = match Participant.write(mut p.core, writer.guid, move payload) {
+    let key = match key_holder<T>(value) {
+        .Ok(k) => k,
+        .Err(m) => return .Err(m),
+    }
+    let datagrams = match key {
+        .Some(k) => Participant.write_keyed(mut p.core, writer.guid, move payload, key_hash_of(k), k),
+        .None => Participant.write(mut p.core, writer.guid, move payload),
+    }
+    let datagrams = match datagrams {
         .Ok(d) => d,
         .Err(m) => return .Err(m),
     }
@@ -135,8 +238,80 @@ pub fn DomainParticipant.write<T: TypeSupport>(mut p: DomainParticipant, writer:
     .Ok(())
 }
 
-/// Takes every sample of `reader`, decoded, oldest first. A sample that does not decode fails
-/// the whole take, by type and topic.
+/// Registers the instance of `value` in `writer` (§ 2.2.2.4.2.5) and returns its handle. Nothing
+/// is sent: the first value does that. Registering twice returns the same handle.
+pub fn DomainParticipant.register_instance<T: TypeSupport>(mut p: DomainParticipant, writer: DataWriter<T>, value: T) -> Result<InstanceHandle, str> {
+    let key = match key_holder<T>(value) {
+        .Ok(.Some(k)) => k,
+        .Ok(.None) => return .Err("${writer.topic.type_name}: the type has no key"),
+        .Err(m) => return .Err(m),
+    }
+    let h = key_hash_of(key)
+    Participant.register_instance(mut p.core, writer.guid, h, move key)
+    .Ok(InstanceHandle { key_hash: h })
+}
+
+/// The handle of the instance of `value` when `writer` registered it; None otherwise
+/// (§ 2.2.2.4.2.10). The instance is not registered.
+pub fn DomainParticipant.lookup_instance<T: TypeSupport>(p: DomainParticipant, writer: DataWriter<T>, value: T) -> Option<InstanceHandle> {
+    let key = match key_holder<T>(value) {
+        .Ok(.Some(k)) => k,
+        _ => return .None,
+    }
+    let h = key_hash_of(key)
+    match Participant.get_key_value(p.core, writer.guid, h) {
+        .Some(_) => .Some(InstanceHandle { key_hash: h }),
+        .None => .None,
+    }
+}
+
+/// The key of the instance `handle` names, as a value of `T` whose other members are at their
+/// default (§ 2.2.2.4.2.9).
+pub fn DomainParticipant.get_key_value<T: TypeSupport>(p: DomainParticipant, writer: DataWriter<T>, handle: InstanceHandle) -> Result<T, str> {
+    let key = match Participant.get_key_value(p.core, writer.guid, handle.key_hash) {
+        .Some(k) => k,
+        .None => return .Err("${writer.topic.type_name}: the handle names no registered instance"),
+    }
+    T.from_key(key_payload(key))
+}
+
+/// Disposes the instance of `value` from `writer` (§ 2.2.2.4.2.13): the reader learns that the
+/// instance no longer exists. The instance is registered if it was not.
+pub fn DomainParticipant.dispose<T: TypeSupport>(mut p: DomainParticipant, writer: DataWriter<T>, value: T) -> Result<(), str> needs { std.sys.Net } {
+    let key = match key_holder<T>(value) {
+        .Ok(.Some(k)) => k,
+        .Ok(.None) => return .Err("${writer.topic.type_name}: the type has no key"),
+        .Err(m) => return .Err(m),
+    }
+    let datagrams = match Participant.dispose(mut p.core, writer.guid, key_hash_of(key), move key) {
+        .Ok(d) => d,
+        .Err(m) => return .Err(m),
+    }
+    DomainParticipant.send(mut p, datagrams)
+    .Ok(())
+}
+
+/// Unregisters the instance of `value` from `writer` (§ 2.2.2.4.2.7): the writer will say no
+/// more about it, and a reader that has no other writer of it sees NOT_ALIVE_NO_WRITERS. An
+/// instance still alive is disposed as well, as WRITER_DATA_LIFECYCLE has it by default
+/// (§ 2.2.3.21).
+pub fn DomainParticipant.unregister_instance<T: TypeSupport>(mut p: DomainParticipant, writer: DataWriter<T>, value: T) -> Result<(), str> needs { std.sys.Net } {
+    let key = match key_holder<T>(value) {
+        .Ok(.Some(k)) => k,
+        .Ok(.None) => return .Err("${writer.topic.type_name}: the type has no key"),
+        .Err(m) => return .Err(m),
+    }
+    let datagrams = match Participant.unregister(mut p.core, writer.guid, key_hash_of(key), move key) {
+        .Ok(d) => d,
+        .Err(m) => return .Err(m),
+    }
+    DomainParticipant.send(mut p, datagrams)
+    .Ok(())
+}
+
+/// Takes every sample of `reader`, decoded, oldest first: the values, and the changes of
+/// instance state that carry none. A sample that does not decode fails the whole take, by type
+/// and topic.
 pub fn DomainParticipant.take<T: TypeSupport>(mut p: DomainParticipant, reader: DataReader<T>) -> Result<Vec<Sample<T>>, str> {
     let raw = match Participant.take(mut p.core, reader.guid) {
         .Ok(s) => s,
@@ -145,7 +320,7 @@ pub fn DomainParticipant.take<T: TypeSupport>(mut p: DomainParticipant, reader: 
     decode_all<T>(move raw, reader.topic)
 }
 
-/// Reads every sample of `reader`, decoded, leaving them in the queue.
+/// Reads every sample of `reader`, decoded, leaving them in the queue as READ.
 pub fn DomainParticipant.read<T: TypeSupport>(mut p: DomainParticipant, reader: DataReader<T>) -> Result<Vec<Sample<T>>, str> {
     let raw = match Participant.read(mut p.core, reader.guid) {
         .Ok(s) => s,
@@ -154,17 +329,75 @@ pub fn DomainParticipant.read<T: TypeSupport>(mut p: DomainParticipant, reader: 
     decode_all<T>(move raw, reader.topic)
 }
 
+fn instance_state_of(s: RawSample) -> InstanceStateKind {
+    if s.instance_state == INSTANCE_NOT_ALIVE_DISPOSED {
+        return InstanceStateKind.NOT_ALIVE_DISPOSED
+    }
+    if s.instance_state == INSTANCE_NOT_ALIVE_NO_WRITERS {
+        return InstanceStateKind.NOT_ALIVE_NO_WRITERS
+    }
+    InstanceStateKind.ALIVE
+}
+
+fn handle_of(s: RawSample) -> Option<InstanceHandle> {
+    match s.key_hash {
+        .Some(h) => .Some(InstanceHandle { key_hash: h }),
+        .None => .None,
+    }
+}
+
+/// Decodes the samples of a collection and takes down their `SampleInfo`: the ranks of
+/// § 2.2.2.5.1.6 — the samples of the same instance that follow in the collection, and the
+/// generations between a sample and the latest sample of its instance in the collection and in
+/// the reader.
 fn decode_all<T: TypeSupport>(move raw: Vec<RawSample>, topic: Topic<T>) -> Result<Vec<Sample<T>>, str> {
-    let out: Vec<Sample<T>> = []
-    for s in move raw {
-        if s.kind != blood_rtps.CHANGE_ALIVE {
-            return .Err("${topic.type_name}: a sample of ${topic.name} is a withdrawal (kind ${s.kind.to_u32()}), not a value")
+    let out: Vec<Sample<T>> = Vec.new<Sample<T>>()
+    let n = raw.len()
+    for j in 0..n {
+        let s = clone_sample(raw[j])
+        let alive = (s.kind & blood_rtps.CHANGE_DISPOSE) == 0 && (s.kind & blood_rtps.CHANGE_UNREGISTER) == 0
+        let data: Option<T> = if alive {
+            match T.decode(s.payload) {
+                .Ok(v) => .Some(v),
+                .Err(m) => return .Err("${topic.type_name}: cannot decode a sample of ${topic.name}: $m"),
+            }
+        } else {
+            .None
         }
-        let data = match T.decode(s.payload) {
-            .Ok(v) => v,
-            .Err(m) => return .Err("${topic.type_name}: cannot decode a sample of ${topic.name}: $m"),
+        // The samples of the same instance that follow, and the latest of them in the collection.
+        let rank: i32 = 0
+        // The most recent sample of the instance in the collection: this one unless a later
+        // one follows. A keyless reader has no instances: each sample is its own.
+        let mrs_dgc: u64 = s.disposed_generation_count
+        let mrs_nwgc: u64 = s.no_writers_generation_count
+        if s.key_hash is .Some(_) {
+            let m = j + 1
+            while m < n {
+                if same_opt(raw[m].key_hash, s.key_hash) {
+                    rank += 1
+                    mrs_dgc = raw[m].disposed_generation_count
+                    mrs_nwgc = raw[m].no_writers_generation_count
+                }
+                m += 1
+            }
         }
-        out.push(Sample { data, info: SampleInfo { publication_handle: s.writer } })
+        let generations = s.disposed_generation_count + s.no_writers_generation_count
+        out.push(Sample {
+            data,
+            info: SampleInfo {
+                sample_state: if s.read { SampleStateKind.READ } else { SampleStateKind.NOT_READ },
+                view_state: if s.view_new { ViewStateKind.NEW } else { ViewStateKind.NOT_NEW },
+                instance_state: instance_state_of(s),
+                disposed_generation_count: s.disposed_generation_count.to_i32(),
+                no_writers_generation_count: s.no_writers_generation_count.to_i32(),
+                sample_rank: rank,
+                generation_rank: (mrs_dgc + mrs_nwgc).to_i32() - generations.to_i32(),
+                absolute_generation_rank: (s.latest_disposed_generation_count + s.latest_no_writers_generation_count).to_i32() - generations.to_i32(),
+                instance_handle: handle_of(s),
+                publication_handle: s.writer,
+                valid_data: alive,
+            },
+        })
     }
     .Ok(out)
 }
