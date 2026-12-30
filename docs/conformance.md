@@ -16,7 +16,8 @@ and 10.2 the serialized payload header.
   (recorded in `docs/architecture.md`). **Observed** = behaviour of an external peer or of the
   platform, recorded as seen, not claimed.
 - Evidence files are produced by `docs/evidence/run-m1.sh` (`gate`, `loopback`, `audit`,
-  `publish`); each records the commit of every package it exercised.
+  `publish`) and `docs/evidence/run-m2.sh` (`lab`, `case-a`, … as the matrix proceeds); each
+  records the commit of every package it exercised.
 
 ## M0 — Environment and package graph
 
@@ -41,6 +42,8 @@ and 10.2 the serialized payload header.
 | ENV-17 | Largest UDP datagram across the loopback; larger ones are dropped silently | Observed | — | platform | `probe_mtu`: 1472 octets cross, 1473 and above never arrive while the send succeeds (MTU 1500, no fragmentation) | PASS (documented limitation) | `docs/environment.md` |
 | ENV-18 | UDP ordering on the loopback: kept within one sending socket, not kept between two sockets | Observed | — | platform | kernel measurement (0 inversions per sender, 1–7 between senders over 4–32 datagrams) and the seeded test of `blood_udp` | PASS (documented) | `docs/environment.md` |
 | ENV-19 | Host capability grants of a dependency live in `package.lock` | Observed | — | packages | `Dep { …, caps: [.Net, .Clock] }` is refused by `blood check` until `blood pkg lock` writes `caps` into the `LockedDep` | PASS | `docs/environment.md` |
+| ENV-20 | Loopback routing of this WSL2 in mirrored mode: `127.0.0.1` leaves through `loopback0` (index 3), `10.255.255.254` and `192.168.1.11` are delivered on `lo`; CycloneDDS silently drops every SPDP that arrives through an interface it did not enable | Observed | — | platform + external peer | `ip route get` for the three addresses; CycloneDDS `ddsi_discovery_spdp.c`: `handle_spdp_alive` → `accept_packet_from_interface` → `FIIIR_NO_MATCH`; case A with `127.0.0.1` → `TIMEOUT`, with `10.255.255.254` → `OK` | PASS (documented; fixes the lab configuration) | `docs/evidence/m2-lab.log`, `docs/evidence/m2-case-a.log` |
+| ENV-21 | Non-root packet capture for the independent observation of case D | Observed | — | platform | `tshark -i lo` → `You do not have permission to capture on device "lo" (socket: Operation not permitted)`; user `zet` not in group `wireshark`; `sudo` not available to the agent | BLOCKED (owner: `sudo usermod -aG wireshark zet && sudo dpkg-reconfigure wireshark-common`, then restart the WSL session) | `docs/evidence/m2-lab.log` |
 | AUDIT-01 | No `extern service`, `ffi`, `allow_ffi`, `allow_callbacks`, `std.os.Libc`, subprocess, bridge in any `.blood` or manifest | Local | — | all | `grep -rn -i -E "extern service\|\bffi\b\|allow_ffi\|allow_callbacks\|std\.os\.Libc\|std\.sys\.Process\|@export\|abi\.C\|std\.Unsafe\|\.spawn\|Command" --include="*.blood"` over the five repositories (45 files): no match; `caps` appears only as `Dep { caps: [.Net, .Clock] }` granting host services to the transport; no `grants`, no `ffi` | PASS (M1) | `docs/evidence/m1-audit.log` |
 | AUDIT-02 | Binaries depend only on libc | Local | — | all | `readelf -d` on `explicit_sub` and `explicit_pub` (release): `libc.so.6` only, no RPATH/RUNPATH | PASS (M1) | `docs/evidence/m1-loopback.log` |
 
@@ -85,12 +88,17 @@ message above 1472 octets cannot cross a MTU-1500 path until fragmentation (M3).
 |---|---|---|---|---|---|---|---|
 | DISC-01 | SPDP announcement, periodic resend, initial response, lease, expiry, withdrawal, duplicates, peer restart | Spec | RTPS 2.5 §§ 9.6.1, 9.6.2.1 (SPDP), 10.3 | `blood_dds/discovery` | simulator + matrix F | NOT RUN | — |
 | DISC-02 | SEDP reliable, `TransientLocal`, delivery to late joiners, removal propagation, obsolete entries | Spec | RTPS 2.5 §§ 9.6.3, 10.4 | `blood_dds/discovery` | simulator | NOT RUN | — |
-| REL-01 | Writer history, reader state per peer, `HEARTBEAT`/`ACKNACK`/`GAP`, retransmission, timers and limits | Spec | RTPS 2.5 §§ 8.3.8.3, 8.3.8.4, 8.3.8.6, 9.4.5.3, 9.4.5.6, 9.4.5.7 | `blood_rtps/state` | simulator: drop first SEDP announcement → repair → delivery | NOT RUN | — |
+| REL-01 | Writer history, reader state per peer, `HEARTBEAT`/`ACKNACK`/`GAP`, retransmission, timers and limits | Spec | RTPS 2.5 §§ 8.3.8.3, 8.3.8.4, 8.3.8.6, 9.4.5.3, 9.4.5.6, 9.4.5.7 | `blood_rtps/state` | `state_tests.blood` (12): "a reader that loses the first sample gets the repair after ACKNACK and HEARTBEAT", "…announced with a GAP and the reader skips it", "a gap wider than one bitmap…", "a late reader…", "beyond 256 numbers…", "…drive the peer (little and big endian)", "random datagram losses are repaired in order over the wire…" (seeded, 0:64). The simulator scenarios on the DDS layer (first SEDP announcement lost, reliable sample lost, same loss under BestEffort) are SIM rows below | PASS | `docs/evidence/m2-gate.log` (36 tests, four modes) |
 | API-01 | `DomainParticipant`, `Topic<T>`, `Publisher`, `Subscriber`, `DataWriter<T>`, `DataReader<T>`, `SampleInfo`, `read`/`take`, `wait_for_match` | Spec (DDS 1.4 entities) | DDS 1.4 § 2.2 | `blood_dds/dds` | unit tests + examples | NOT RUN | — |
 | QOS-01 | Offered/requested compatibility; `BestEffort` writer vs `Reliable` reader refused, inverse allowed; unsupported settings refused naming the policy | Spec | DDS 1.4 § 2.2.3 | `blood_dds/qos` | unit tests + matrix E | NOT RUN | — |
 | SIM-01 | Loss, duplication, delay, reordering, reconnection, saturation under virtual time | Local | — | `blood_udp/sim` | simulator tests | NOT RUN | — |
 | MODEL-01 | Finite model: one writer, two readers, three sequences, bounded history; no duplicate delivery, isolation, limits respected | Local | — | `blood_dds` | `pkg/verify` if available, otherwise exhaustive enumeration | NOT RUN | — |
-| INTEROP-A…F | Matrix A–F, three runs each of B, C, D | Spec + Observed | RTPS 2.5 §§ 8, 9 | `blood_dds/examples` | see `docs/interop.md` | NOT RUN | — |
+| INTEROP-A | Rust → Rust, control of the laboratory | Observed | RTPS 2.5 §§ 8, 9 | `cyclonedds-rust` examples | `run-m2.sh case-a`: publisher exit 0, subscriber exit 0, `OK: received all 10 samples` (CycloneDDS interface `10.255.255.254`; with `127.0.0.1` the same run is `TIMEOUT`, ENV-20) | PASS (×1) | `docs/evidence/m2-case-a.log` |
+| INTEROP-B | Blood → Blood, ×3 | Spec + Observed | RTPS 2.5 §§ 8, 9 | `blood_dds/examples` | see `docs/interop.md` | NOT RUN | — |
+| INTEROP-C | Rust → Blood, ×3 (validates `id`, `value`, `text`, set, duplicates, marker) | Spec + Observed | RTPS 2.5 §§ 8, 9 | `blood_dds/examples` | see `docs/interop.md` | NOT RUN | — |
+| INTEROP-D | Blood → Rust, ×3, plus an independent capture decoded by the RTPS dissector | Spec + Observed | RTPS 2.5 §§ 8, 9 | `blood_dds/examples` | see `docs/interop.md` | NOT RUN; the capture is BLOCKED (ENV-21) | — |
+| INTEROP-E | Blood ↔ incompatible peer: domain, topic, type, QoS; with a positive control | Spec + Observed | RTPS 2.5 §§ 8, 9 | `blood_dds/examples` | see `docs/interop.md` | NOT RUN | — |
+| INTEROP-F | Blood ↔ restarted peer: expiry, new GUID, new match | Spec + Observed | RTPS 2.5 §§ 8, 9, 9.6.2.1 | `blood_dds/examples` | see `docs/interop.md` | NOT RUN | — |
 
 ## M3–M6
 

@@ -9,3 +9,6 @@
 
 # agent/tool artifacts
 .zcode/
+
+# CycloneDDS tracing writes this next to the working directory
+cyclonedds.log

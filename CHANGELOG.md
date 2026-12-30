@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (M2, in progress)
+- `docs/evidence/run-m2.sh` with the M2 gate of the four packages (`m2-gate.log`), the
+  CycloneDDS laboratory (`m2-lab.log`: clone, library, loopback routes, the `tshark` attempt)
+  and the control of the interop matrix (`m2-case-a.log`).
+- `docs/environment.md`: loopback routing in WSL2 mirrored mode (ENV-20), the language facts
+  observed in M2.
+
+### Changed
+- `blood_rtps` pin moved to 0.2.0 (`a7b4ecd`): reliability as pure transitions, on which the
+  discovery layer of M2 is being built.
+
 ### Added (M1)
 - `blood_dds.incoming(datagram, stats)`: every DATA submessage of an RTPS datagram that
   carries a data value, as `Incoming { writer, writer_sn, payload }` with an owned payload.

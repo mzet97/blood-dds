@@ -32,16 +32,42 @@ blood_dds  ──►  blood_cdr   (XCDR serialization)
   root-only field; a `.Path` dependency must be a workspace member; only `main` may carry
   `needs` as a binary entry; a fetched package must not ship programs in the library package.
 
-## State at M1 (what runs)
+## State (what runs)
 
 | Package | Provides | Tests |
 |---|---|---|
 | `blood_cdr` 0.1.0 | XCDR1 `Writer`/`Reader`: encapsulation LE `00 01 00 00`/BE `00 00 00 00`, alignment, primitives, bounded strings, sequences; every length validated before it is read | 17 (vectors § 5.1 LE and BE, truncation sweep, seeded round trip) |
-| `blood_rtps` 0.1.0 | Wire types (`Guid`, `EntityId`, `Locator`, `SequenceNumber(Set)`, `Time`, `VendorId`), the RTPS header, every submessage kind of the protocol (DATA, HEARTBEAT, ACKNACK, GAP, INFO_SRC/DST/TS/REPLY, PAD, and the frag kinds as octets), parameter lists, default ports; `decode`/`encode` | 24 (vector § 5.2, truncation sweep 0..63, both byte orders, seeded mutation) |
+| `blood_rtps` 0.2.0 | Wire types (`Guid`, `EntityId`, `Locator`, `SequenceNumber(Set)`, `Time`, `VendorId`), the RTPS header, every submessage kind of the protocol (DATA, HEARTBEAT, ACKNACK, GAP, INFO_SRC/DST/TS/REPLY, PAD, and the frag kinds as octets), parameter lists, default ports; `decode`/`encode`. **Reliability as pure transitions** (`state.blood`): `ReliableWriter` (bounded history, per-reader proxies, `write`, `on_timer`, `on_acknack`, `entry`), `ReliableReader` (in-order delivery above a gap, `on_data`, `on_heartbeat`, `on_gap`, `take`), `Action` and `action_submessage` | 36 (vector § 5.2, truncation sweep 0..63, both byte orders, seeded mutation; repair after ACKNACK and HEARTBEAT, GAP, late reader, window limits, both peers driven over encoded datagrams, seeded random losses) |
 | `blood_udp` 0.1.0 | `recv_one` (classified receive), `recv_all` (drain with offsets), `Reactor` (sockets and timers on one `Poll`) | 6, all on real loopback sockets |
 | `blood_dds` (untagged) | `incoming(datagram, stats) -> Result<Vec<Incoming>, Error>` and `data_datagram(...) -> Result<Vec<u8>, Error>`; examples `explicit_pub`/`explicit_sub` with two types | 8 (6 core, 2 example types) |
 
-What does not exist yet: discovery, reliability, a typed API, QoS, fragmentation.
+What does not exist yet: discovery (SPDP/SEDP), a typed API, QoS, fragmentation, the in-memory
+transport.
+
+## Decisions in force from M2
+
+- **Reliability is a state machine with no clock.** A transition consumes one event, updates
+  the state in place and returns the `Action`s to send (`Data`, `Heartbeat`, `AckNack`, `Gap`);
+  the adapter sends them, calls `ReliableWriter.on_timer` when its timer fires and feeds the
+  peer's submessages back in. `Action` is a value, not a `Submessage`: a `Submessage` borrows
+  the bytes it carries, and an action has to outlive them. `action_submessage` joins the two at
+  the moment of sending, with the history entry lent by the caller.
+- **Counts, not timeouts, decide staleness.** A `HEARTBEAT` or an `ACKNACK` whose count is lower
+  than the last accepted one is ignored; the same count is accepted again (a repeated message is
+  not stale, and the state it produces is the same). A new gap makes the reader ask at once,
+  once; every heartbeat asks again or confirms, so a lost `ACKNACK` is repaired by the next
+  heartbeat without any timer inside the state.
+- **A reader holds at most 256 samples above a gap** (one bitmap, § 9.4.2.5); beyond that a
+  sample is dropped and the gap asked for. A `GAP` from the writer covers 257 numbers
+  (`gapStart` plus a bitmap) and is split into several messages for a longer stretch; the reader
+  delivers what it can when its window is full, so the 257th number is still recorded.
+- **Every sample of a `DATA` that is not the last submessage is a multiple of four octets.**
+  The encoder pads a submessage to the four-octet boundary and a receiver reads that padding as
+  the end of the payload; the DDS layer pads every sample it encodes to four octets and accepts
+  trailing octets on decode. (Found by a wire test with a five-octet payload.)
+- **Discovery on one host goes by unicast to the CycloneDDS participant.** The SPDP multicast
+  port cannot be shared (ENV-14) and `127.0.0.1` arrives through `loopback0`, which CycloneDDS
+  drops (ENV-20); the address announced is the one of the selected interface.
 
 ## Decisions in force from M1
 

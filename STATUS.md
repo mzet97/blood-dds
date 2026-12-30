@@ -18,6 +18,41 @@ tag `v0.1.0`, MIT, tópico `blood-so`), um consumidor limpo as adiciona a partir
 roda, e as três submissões em blood.so/submit responderam "passed a source check".
 Critério de avanço atendido. Evidências: `docs/evidence/m1-*.log`.
 
+## M2 em andamento (atualizado em 2026-12-29, 22h40)
+
+- **Laboratório pronto e com controle verde.** `~/blooddds-lab/cyclonedds-rust` está no commit
+  fixado `e3d368df1b1f…` (submódulo `vendor/cyclonedds` `5131ff35`, 0.5.1-2902 — mas a
+  biblioteca que os exemplos ligam é a do crate `cyclonedds-src` 1.0.3, `libddsc.so.11`, que se
+  anuncia como 0.11.0.1). Precisa de `LD_LIBRARY_PATH` (exportado em `~/blooddds-lab/env.sh`).
+- **Caso A (Rust→Rust) PASS** com `<NetworkInterface address="10.255.255.254"/>`: publicador
+  exit 0, assinante exit 0, `OK: received all 10 samples` (`docs/evidence/m2-case-a.log`).
+- **Falha reproduzida e explicada (ENV-20)**: com a interface `127.0.0.1` o mesmo caso dá
+  `TIMEOUT`. Neste WSL2 em modo espelhado o kernel roteia `127.0.0.1` pela `loopback0` (índice
+  3, MTU 1500 — é também a causa do teto de 1472 octetos), e o CycloneDDS descarta em silêncio
+  todo SPDP que chega por uma interface que ele não habilitou
+  (`accept_packet_from_interface` → `FIIIR_NO_MATCH` em `ddsi_discovery_spdp.c`). `10.255.255.254`
+  é endereço da própria `lo` e é entregue nela. Registra para o BloodDDS: no mesmo host,
+  anunciar e endereçar pares CycloneDDS por `10.255.255.254`, nunca por `127.0.0.1`.
+- **Caso D — captura independente BLOCKED (ENV-21)**: `tshark -i lo` responde `You do not have
+  permission to capture on device "lo"`; o usuário `zet` não está no grupo `wireshark` e o agente
+  não tem `sudo`. Comando do dono, uma vez dentro do WSL, respondendo "Yes":
+  `sudo usermod -aG wireshark zet && sudo dpkg-reconfigure wireshark-common`, depois
+  `wsl --shutdown` no Windows para o grupo valer. Até lá, D será registrado como "exit 0 e
+  validado pelo destinatário", nunca como "visto no fio".
+- Scripts de evidência do M2: `docs/evidence/run-m2.sh` (`gate`, `lab`, `case-a`; a matriz entra
+  nele).
+- **Confiabilidade no `blood_rtps` 0.2.0 pronta e commitada (`a7b4ecd`, ainda sem tag — a tag
+  v0.2.0 sai no fechamento do M2).** Camada `state.blood` como transições puras: `ReliableWriter`
+  (histórico limitado, estado por leitor, `write`, `on_timer`, `on_acknack`, `entry`) e
+  `ReliableReader` (entrega em ordem acima de lacuna, `on_data`, `on_heartbeat`, `on_gap`,
+  `take`), com `Action` e `action_submessage`. 36 testes no pacote (12 novos), incluindo o
+  REL-01, `GAP` de várias mensagens, leitor tardio, janela de 256, os dois pares dirigidos por
+  datagramas codificados nas duas ordens de byte e um semeado com perdas aleatórias (64
+  sementes). Portão dos quatro pacotes em `docs/evidence/m2-gate.log`. O `package.lock` do
+  BloodDDS aponta para o commit novo.
+- Fatos da linguagem aprendidos no M2 em `docs/environment.md` (chamada de método, `mut` no
+  call site, `move` para tirar um campo, vistas de elemento, limite de ~10 KB por escrita).
+
 ## O que foi implementado
 
 - `blood_cdr` 0.1.0 (commit `cfa1057`): XCDR1, vetor § 5.1 LE e BE byte a byte, recusas
@@ -61,10 +96,11 @@ preservada (ENV-18); os testes e o assinante verificam sequência **por writer**
   OMG é ação do dono. Até lá, a constante fica isolada em `blood_rtps.VENDORID_UNKNOWN`.
 - **Listagem no blood.so**: conferir `https://blood.so/packages/` após o próximo build do site.
 - **Mesmo host**: sem `SO_REUSEADDR` no std, Blood e CycloneDDS não dividem a porta multicast
-  do SPDP; a descoberta local do M2 será por peers unicast (ver `docs/interop.md`).
+  do SPDP; a descoberta do lado Blood nos casos C–F é por unicast aos locators que o par
+  anuncia (ver `docs/interop.md`).
+- **tshark sem permissão de captura** (ENV-21): Caso D fica sem a captura independente até o
+  dono rodar o comando acima.
 - Multicast entre hosts no WSL2 (modo espelhado): não verificado; vai para o M6.
-- Commit `e3d368df1b1f` do `cyclonedds-rust` não existe localmente: precisa de rede para o clone
-  em M2.
 - Segundo host (servidor): o dono informa IP e SO quando o M6 começar.
 
 ## Testes restantes
@@ -74,7 +110,8 @@ REL, API, QOS, SIM, MODEL, INTEROP) vira teste.
 
 ## Próximo comando útil
 
-Começar o M2 pela confiabilidade no `blood_rtps`: o teste que falha é "um leitor que perde a
-primeira amostra recebe o reparo depois de ACKNACK e HEARTBEAT" (REL-01), em
-`cd /mnt/d/TI/git/blood-rtps && blood test`; em paralelo, clonar o laboratório
-(`~/blooddds-lab/cyclonedds-rust` @ `e3d368df1b1f`) e construir `interop_pub`/`interop_sub`.
+Simulador no `blood_udp`: transporte em memória (`Transport .Memory`) com perda, duplicação,
+atraso, reordenação e saturação sobre relógio virtual, por TDD em
+`cd /mnt/d/TI/git/blood-udp && blood test`. Depois dele: SPDP por unicast no `blood_dds` (para
+`10.255.255.254:16650` e os locators que o CycloneDDS anuncia), SEDP confiável, API tipada,
+`interop_pub/sub` e a matriz (B, C, D ×3) em `bash docs/evidence/run-m2.sh`.

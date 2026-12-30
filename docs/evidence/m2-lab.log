@@ -1,0 +1,112 @@
+# M2 laboratory — CycloneDDS through cyclonedds-rust — generated 2026-12-30T01:37:45Z
+## configuration files written by this script
+--- $LAB/cyclonedds-lab.xml
+<?xml version="1.0" encoding="UTF-8"?>
+<CycloneDDS xmlns="https://cdds.io/config">
+  <Domain id="any">
+    <General>
+      <Interfaces>
+        <NetworkInterface address="10.255.255.254"/>
+      </Interfaces>
+    </General>
+    <Tracing><Verbosity>config</Verbosity></Tracing>
+  </Domain>
+</CycloneDDS>
+--- $LAB/cyclonedds-trace.xml
+<?xml version="1.0" encoding="UTF-8"?>
+<CycloneDDS xmlns="https://cdds.io/config">
+  <Domain id="any">
+    <General>
+      <Interfaces>
+        <NetworkInterface address="10.255.255.254"/>
+      </Interfaces>
+    </General>
+    <Tracing><Verbosity>finest</Verbosity><OutputFile>/home/zet/blooddds-lab/trace/m2.log</OutputFile></Tracing>
+  </Domain>
+</CycloneDDS>
+--- $LAB/env.sh
+export BLOODDDS_LAB_LIB=/home/zet/blooddds-lab/cyclonedds-rust/target/debug/build/cyclonedds-rust-sys/6fe74d110dd648ea/out/cyclonedds-build/cyclonedds/lib
+export BLOODDDS_LAB_EXAMPLES=/home/zet/blooddds-lab/cyclonedds-rust/target/debug/examples
+export BLOODDDS_LAB_URI=file:///home/zet/blooddds-lab/cyclonedds-lab.xml
+
+## clone
+commit e3d368df1b1f3975f2f280d0b260a7a62c77f48a  (expected e3d368df1b1f3975f2f280d0b260a7a62c77f48a)
+vendor/cyclonedds submodule:  5131ff35269f66829d641973b9b2592de5ce4c04 vendor/cyclonedds (0.5.1-2902-g5131ff35) 
+--- C library the examples link (crate cyclonedds-src in Cargo.lock)
+name = "cyclonedds-src"
+version = "1.0.3"
+--- ldd interop_pub | grep ddsc
+	libddsc.so.11 => /home/zet/blooddds-lab/cyclonedds-rust/target/debug/build/cyclonedds-rust-sys/6fe74d110dd648ea/out/cyclonedds-build/cyclonedds/lib/libddsc.so.11 (0x00007dee4aaf3000)
+LD_LIBRARY_PATH=/home/zet/blooddds-lab/cyclonedds-rust/target/debug/build/cyclonedds-rust-sys/6fe74d110dd648ea/out/cyclonedds-build/cyclonedds/lib
+
+## network facts of this WSL2 (mirrored mode)
+$ ip -o -4 addr show lo
+1: lo    inet 127.0.0.1/8 scope host lo\       valid_lft forever preferred_lft forever
+1: lo    inet 10.255.255.254/32 brd 10.255.255.254 scope global lo\       valid_lft forever preferred_lft forever
+[exit 0]
+$ ip -o link show loopback0
+3: loopback0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc mq state UP mode DEFAULT group default qlen 1000\    link/ether 00:15:5d:c3:13:09 brd ff:ff:ff:ff:ff:ff
+[exit 0]
+$ ip route show table 127
+127.0.0.1 via 169.254.73.152 dev loopback0 proto kernel src 127.0.0.1 onlink 
+[exit 0]
+$ ip route get 127.0.0.1
+127.0.0.1 via 169.254.73.152 dev loopback0 table 127 src 127.0.0.1 uid 1000 
+    cache 
+[exit 0]
+$ ip route get 10.255.255.254
+local 10.255.255.254 dev lo table local src 10.255.255.254 uid 1000 
+    cache <local> 
+[exit 0]
+$ ip route get 192.168.1.11
+local 192.168.1.11 dev lo table local src 192.168.1.11 uid 1000 
+    cache <local> 
+[exit 0]
+$ ip route get 239.255.0.1
+multicast 239.255.0.1 dev eth0 src 192.168.1.11 rt_offload_failed uid 1000 
+    cache <mc> 
+[exit 0]
+
+## why 127.0.0.1 fails for CycloneDDS on this host (its own source, read-only)
+--- /home/zet/blooddds-lab/cyclonedds-rust/cyclonedds-src/src/cyclonedds/src/core/ddsi/src/ddsi_discovery_spdp.c: handle_spdp_alive
+570:  if (!accept_packet_from_interface (gv, rst))
+--- /home/zet/blooddds-lab/cyclonedds-rust/cyclonedds-src/src/cyclonedds/src/core/ddsi/src/ddsi_discovery_spdp.c: accept_packet_from_interface
+static bool accept_packet_from_interface (const struct ddsi_domaingv *gv, const struct ddsi_receiver_state *rst)
+{
+  int internal_if_index;
+  switch (find_internal_interface_index (gv, rst->pktinfo.if_index, &internal_if_index))
+  {
+    case FIIIR_NO_MATCH:
+      // Don't accept SPDP packets received on a interface outside the enabled ones
+      break;
+    case FIIIR_MATCH:
+
+## tshark (independent capture for case D)
+zet adm dialout cdrom floppy sudo audio dip video plugdev users netdev docker
+$ tshark -i lo -c 1 -a duration:2
+Capturing on 'Loopback: lo'
+tshark: You do not have permission to capture on device "lo".
+(socket: Operation not permitted)
+Please check to make sure you have sufficient permissions.
+
+On Debian and Debian derivatives such as Ubuntu, if you have installed Wireshark from a package, try running
+
+    sudo dpkg-reconfigure wireshark-common
+
+selecting "<Yes>" in response to the question
+
+    Should non-superusers be able to capture packets?
+
+adding yourself to the "wireshark" group by running
+
+    sudo usermod -a -G wireshark {your username}
+
+and then logging out and logging back in again.
+
+If you did not install Wireshark from a package, ensure that Dumpcap has the needed CAP_NET_RAW and CAP_NET_ADMIN capabilities by running 
+
+    sudo setcap cap_net_raw,cap_net_admin=ep {path/to/}dumpcap
+
+and then restarting Wireshark.
+0 packets captured
+[exit 1]

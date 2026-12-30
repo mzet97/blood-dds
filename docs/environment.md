@@ -12,7 +12,7 @@ reproduce them on another machine.
 | Execution environment | WSL2, distro `Ubuntu`, kernel `6.18.33.2-microsoft-standard-WSL2`, `x86_64` |
 | Distro | Ubuntu 24.04.4 LTS (noble), user `zet` (uid 1000), `sudo` available |
 | CPU | AMD Ryzen 9 5900X 12-Core, flags include `avx2` → x86-64-v3 baseline met |
-| Network mode | WSL2 **mirrored**: `eth0` = `192.168.1.11/24` (LAN address), `lo` = `127.0.0.1`; `ip route` default via `192.168.1.1 dev eth0` |
+| Network mode | WSL2 **mirrored**: `eth0` = `192.168.1.11/24` (LAN address), `lo` = `127.0.0.1/8` and `10.255.255.254/32`, plus a `loopback0` (index 3, MTU 1500) through which `127.0.0.1` is routed (see below); `ip route` default via `192.168.1.1 dev eth0` |
 | Clang | `Ubuntu clang version 18.1.3 (1ubuntu1)` at `/usr/bin/clang` (Blood needs 16+) |
 | Linker | `lld`/`ld.lld` installed with `apt-get install lld` (Ubuntu 24.04 package) |
 | C toolchain | gcc, cmake 3.28.3, make, ninja, pkg-config, binutils (`readelf`) — preinstalled |
@@ -240,6 +240,44 @@ between two sockets. The seeded test of `blood_udp` asserts exactly that (whole,
 its sender, in order per sender), and `explicit_sub` checks sequence numbers per writer, never
 a global order. Tests must not assert a global arrival order across writers.
 
+### Loopback routing in mirrored mode (M2, measured with `ip route`)
+
+```
+$ ip -o -4 addr show lo
+1: lo    inet 127.0.0.1/8 scope host lo
+1: lo    inet 10.255.255.254/32 brd 10.255.255.254 scope global lo
+$ ip -o link show loopback0
+3: loopback0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 …
+$ ip route show table 127
+127.0.0.1 via 169.254.73.152 dev loopback0 proto kernel src 127.0.0.1 onlink
+$ ip route get 127.0.0.1
+127.0.0.1 via 169.254.73.152 dev loopback0 table 127 src 127.0.0.1
+$ ip route get 10.255.255.254
+local 10.255.255.254 dev lo table local src 10.255.255.254
+$ ip route get 192.168.1.11
+local 192.168.1.11 dev lo table local src 192.168.1.11
+```
+
+- **`127.0.0.1` is not delivered on `lo` here**: it leaves through `loopback0`, a second
+  loopback interface of the mirrored mode (it also explains the 1472-octet ceiling: that path
+  has MTU 1500). A receiver that does not care about the arriving interface (Blood's `recv_from`,
+  Python) sees no difference; a receiver that filters by interface index does.
+- **CycloneDDS filters by interface index and does not enumerate `loopback0`** (no IPv4 address
+  of its own). With `<NetworkInterface address="127.0.0.1"/>` it enables `lo` only, and every
+  SPDP arriving through `loopback0` — the unicast reply of a peer on the same host — is dropped
+  in `handle_spdp_alive` by `accept_packet_from_interface` (`FIIIR_NO_MATCH`, no log). The
+  peer's next multicast announcement comes 30 s later, past the 30 s timeout of `interop_sub`:
+  Rust → Rust itself failed with `TIMEOUT` until the interface was changed (ENV-20,
+  `docs/evidence/m2-case-a.log`).
+- **`10.255.255.254` is an address of `lo` and is delivered `local … dev lo`**, so it is the
+  interface address of the CycloneDDS laboratory on this host (`<NetworkInterface
+  address="10.255.255.254"/>`, `~/blooddds-lab/cyclonedds-lab.xml`). The LAN address
+  `192.168.1.11` is delivered the same way but would send multicast on the LAN; it is not used.
+- Consequence for BloodDDS on one host: announce and address peers by `10.255.255.254` (or the
+  address of a selected interface in general), never by `127.0.0.1`, when the peer is CycloneDDS.
+- `tshark -i lo` needs a capture permission this user does not have (`You do not have permission
+  to capture on device "lo"`); the owner's fix is in `docs/interop.md` (ENV-21).
+
 ## Language facts observed in M1 (Blood 0.0.26)
 
 Each item below cost a failed `blood check` or a probe; the probes were scratch packages and
@@ -285,6 +323,40 @@ are not part of any repository.
 - The runner discards stdout/stderr of passing tests; to see values, build a probe with a
   `main` (`examples/probes/*.blood` pattern) rather than printing from a test.
 
+## Language facts observed in M2 (Blood 0.0.26)
+
+- **Only `Type.method` functions are called with a dot.** A free helper `fn heartbeat(mut w: W)`
+  is not a method ("no method `.heartbeat` on `W`"): name it `fn W.heartbeat` or call it as
+  `heartbeat(mut w)`.
+- **Passing a `mut` on is written at the call site:** a function that takes `mut r` and hands
+  `r` to another function that takes `mut r` writes `deliver_waiting(mut r)` — and a test helper
+  that mutates its parameter declares `mut w: W` in its own signature ("cannot_mutate_immutable_
+  borrow"). Method calls `r.on_data(…)` need no `mut`.
+- **`let out = r` borrows, it does not move** (`view_escapes` / `live_view`). To hand a `Vec`
+  field out of a struct the function takes the struct with `move` and rebuilds it:
+  `fn take(move r: R) -> (Vec<S>, R) { let out = r.ready; (out, R { ready: Vec.new(), … }) }`;
+  destructuring `let R { ready, n } = r` is accepted too. A function that returns its own `mut`
+  parameter must take it with `move` (`fn f(move out: Vec<T>) -> Vec<T>`).
+- **A field of a borrowed element is a view:** `.Some(got[0].payload)` or `.Some(got[1].payload)`
+  is refused (`view_escapes`); pass the view to a helper that compares it (`is_sample(got[0].
+  payload, n)` with `v: Vec<u8>`), or copy it with `.view_of().to_vec()` (`Vec<u8>` has no
+  `.to_vec` of its own). A local `let items = r.ahead` that must outlive a mutation of `r` is a
+  copy: `r.ahead.view_of().to_vec()`.
+- **A value built from a borrowed argument cannot hold a borrowed field of it:** `Submessage.
+  AckNack { reader_sn_state: missing }` with `missing` bound from the argument `a` is refused;
+  write `missing.cloned()`. Parameters are read borrows unless declared `move`.
+- **A `fails` helper needs `?` at every call, including the last expression:** `fn receive(…)
+  fails { Error } { let m = decoded(data)? … receive(mut r, d.view_of())? }`.
+- **Useful `std.Vec` surface (0.0.26):** `try_pop`/`try_remove` → `Option<T>` (no `fails`);
+  `remove(i)`/`pop()` fail `std.NotFound`; `drop_front(mut v, n)`; `insert(mut v, i, move x)`;
+  `append_move(mut v, move more)`; `append_copy` (T: Copy); `get_view(v, i) -> Option<view T>`;
+  `slice(v, from, to)` (T: Clone); `clear`, `truncate`; `map`/`filter`/`fold`/`find_index`.
+- **Local `let` bindings are mutable without `mut`;** only parameters carry `mut`/`move`.
+- **`Option<T>` compares with `==`** (`assert r == reader` with `Option<Guid>`); `Vec<u8>` is
+  compared here through a helper, not assumed.
+- **The tool that writes files from the harness truncates a call at roughly 10 KB** (and so
+  does a heredoc through `wsl.exe`): a long test file is appended in pieces.
+
 ## Build performance on `/mnt/d` (drvfs)
 
 `blood check && blood lint && blood test && blood build` per package took 1.6–2.3 s on the
@@ -305,4 +377,6 @@ done
 Run each probe under `timeout` the first time on a new platform: a blocking receive with nothing
 to read never returns. The M1 gate, the two-process exchange, the independence audit and the
 clean-consumer check are reproduced by `bash docs/evidence/run-m1.sh [gate|loopback|audit|publish]`
-(see the script for what each one records).
+(see the script for what each one records). The CycloneDDS laboratory (configuration files,
+clone, routes, `tshark` attempt) and the control of the interop matrix are reproduced by
+`bash docs/evidence/run-m2.sh lab` and `bash docs/evidence/run-m2.sh case-a`.
