@@ -1,14 +1,31 @@
 namespace blood_dds
 
-// What goes on the wire (RTPS 2.5 §§ 8.3.8, 9.4): an action of the reliability state, the
-// history entry a Data action carries, and the locator it is sent to. The participant groups
-// the actions by destination and encodes one message per destination.
+// What goes on the wire (RTPS 2.5 §§ 8.3.8, 8.4.14.1, 9.4): an action of the reliability state,
+// the bytes a Data or DataFrag action carries — the history entry, or one fragment of it — and
+// the locator it is sent to. The participant groups the actions by destination and encodes one
+// message per destination, cut into datagrams no larger than a UDP socket carries.
+
+/// The largest datagram a participant sends: the UDP payload this host's loopback carries
+/// (ENV-17, 1472 octets). A sample that does not fit travels as DATA_FRAGs.
+pub const MAX_MESSAGE_SIZE: u64 = 1472
+
+/// The fragments a user writer cuts a large sample into: MAX_MESSAGE_SIZE less the RTPS
+/// header, INFO_DST, the submessage header and the fixed fields of DATA_FRAG (§ 9.4.5.5), the
+/// inline QoS of the first fragment and the padding — a multiple of four, as the sample is, so
+/// that no fragment ends on a word boundary it did not start on. Fixed per writer and the
+/// same for every reader (§ 8.4.14.1), and above 1024: CycloneDDS in strict mode discards
+/// fragments that are not.
+pub const FRAGMENT_SIZE: u16 = 1344
+
+/// The RTPS header (§ 9.4.4) and the INFO_DST every message of ours starts with (§ 8.3.8.8).
+const MESSAGE_OVERHEAD: u64 = 36
 
 /// An action ready to be encoded, and where it goes.
 pub struct Pending {
     pub to: blood_rtps.Locator
     pub action: blood_rtps.Action
-    /// The history entry of a Data action; empty for the others.
+    /// The history entry of a Data action, or the fragment of a DataFrag action; empty for
+    /// the others.
     pub payload: Vec<u8>
 }
 
@@ -20,27 +37,94 @@ fn no_payload() -> Vec<u8> {
 fn action_copy(a: blood_rtps.Action) -> blood_rtps.Action {
     match a {
         .Data { writer, reader, sn, kind } => blood_rtps.Action.Data { writer, reader, sn, kind },
+        .DataFrag { writer, reader, sn, kind, first, n, fragment_size, sample_size } => blood_rtps.Action.DataFrag { writer, reader, sn, kind, first, n, fragment_size, sample_size },
         .Heartbeat { writer, reader, first_sn, last_sn, count } => blood_rtps.Action.Heartbeat { writer, reader, first_sn, last_sn, count },
+        .HeartbeatFrag { writer, reader, sn, last_fragment_num, count } => blood_rtps.Action.HeartbeatFrag { writer, reader, sn, last_fragment_num, count },
         .AckNack { reader, writer, missing, count } => blood_rtps.Action.AckNack { reader, writer, missing: missing.cloned(), count },
+        .NackFrag { reader, writer, sn, missing, count } => blood_rtps.Action.NackFrag { reader, writer, sn, missing: missing.cloned(), count },
         .Gap { reader, writer, gap_start, irrelevant } => blood_rtps.Action.Gap { reader, writer, gap_start, irrelevant: irrelevant.cloned() },
     }
 }
 
+/// True for the two actions that carry bytes of a sample.
+fn carries_payload(a: blood_rtps.Action) -> bool {
+    match a {
+        .Data { .. } => true,
+        .DataFrag { .. } => true,
+        _ => false,
+    }
+}
+
 /// Queues the actions of a writer, a copy to each locator; a Data action carries its history
-/// entry, and when the history no longer has it, nothing.
+/// entry and a DataFrag action its fragment alone, and when the history no longer has them,
+/// nothing.
 fn queue_to_each(mut out: Vec<Pending>, move actions: Vec<blood_rtps.Action>, dests: Vec<blood_rtps.Locator>, w: blood_rtps.ReliableWriter) {
     for a in move actions {
-        for l in dests {
-            match a {
-                .Data { sn, .. } => out.push(Pending { to: l, action: action_copy(a), payload: w.entry(sn) ?? Vec.new<u8>() }),
-                _ => out.push(Pending { to: l, action: action_copy(a), payload: no_payload() }),
-            }
+        let bytes = match a {
+            .Data { sn, .. } => w.entry(sn),
+            .DataFrag { sn, first, n, .. } => w.fragment(sn, first, n),
+            _ => Option<Vec<u8>>.Some(no_payload()),
+        }
+        match bytes {
+            .Some(payload) => {
+                for l in dests {
+                    out.push(Pending { to: l, action: action_copy(a), payload: payload.view_of().to_vec() })
+                }
+            },
+            .None => (),
         }
     }
 }
 
-/// Encodes the pending actions: one message per destination, in the order they were queued,
-/// and one datagram per message. A message that cannot be encoded is dropped whole.
+/// The octets the inline QoS of a kind of change takes: PID_STATUS_INFO — four of parameter,
+/// four of value — and the sentinel; nothing for an alive sample.
+fn inline_qos_len(kind: u8) -> u64 {
+    if kind == blood_rtps.CHANGE_ALIVE {
+        0
+    } else {
+        12
+    }
+}
+
+/// The octets a submessage takes on the wire, its header and the padding to four included:
+/// what decides where one message ends and the next begins.
+fn submessage_len(a: blood_rtps.Action, payload_len: u64) -> u64 {
+    let content = match a {
+        .Data { kind, .. } => 16 + inline_qos_len(kind) + payload_len,
+        .DataFrag { kind, first, .. } => 32 + (if first == 1 { inline_qos_len(kind) } else { 0 }) + payload_len,
+        .Heartbeat { .. } => 28,
+        .HeartbeatFrag { .. } => 24,
+        .AckNack { missing, .. } => 28 + 4 * missing.words().len(),
+        .NackFrag { missing, .. } => 28 + 4 * missing.words().len(),
+        .Gap { irrelevant, .. } => 24 + 4 * irrelevant.words().len(),
+    }
+    4 + (content + 3) / 4 * 4
+}
+
+/// The spans of `idx` — offsets into it — that make a message each: as many actions in order
+/// as leave the datagram within MAX_MESSAGE_SIZE. One action alone is a message by itself,
+/// whatever its size.
+fn message_spans(pendings: Vec<Pending>, idx: Vec<u64>) -> Vec<(u64, u64)> {
+    let spans: Vec<(u64, u64)> = Vec.new<(u64, u64)>()
+    let start: u64 = 0
+    let used: u64 = MESSAGE_OVERHEAD
+    for k in 0..idx.len() {
+        let i = idx[k]
+        let need = submessage_len(pendings[i].action, pendings[i].payload.len())
+        if k > start && used + need > MAX_MESSAGE_SIZE {
+            spans.push((start, k))
+            start = k
+            used = MESSAGE_OVERHEAD
+        }
+        used += need
+    }
+    spans.push((start, idx.len()))
+    spans
+}
+
+/// Encodes the pending actions: one message per destination and per datagram's worth of
+/// submessages, in the order they were queued, and one datagram per message. A message that
+/// cannot be encoded is dropped whole.
 fn emit(p: Participant, pendings: Vec<Pending>) -> Vec<Datagram> {
     let out: Vec<Datagram> = Vec.new<Datagram>()
     let dests: Vec<blood_rtps.Locator> = Vec.new<blood_rtps.Locator>()
@@ -50,41 +134,45 @@ fn emit(p: Participant, pendings: Vec<Pending>) -> Vec<Datagram> {
         }
     }
     for d in dests {
-        // The payloads are collected first, so that they outlive the message that borrows them.
-        let held: Vec<Vec<u8>> = Vec.new<Vec<u8>>()
+        let idx: Vec<u64> = Vec.new<u64>()
         for i in 0..pendings.len() {
             if pendings[i].to == d {
-                match pendings[i].action {
-                    .Data { .. } => held.push(pendings[i].payload.view_of().to_vec()),
-                    _ => (),
-                }
+                idx.push(i)
             }
         }
-        let m = blood_rtps.Message.new(header(p))
-        m.push(blood_rtps.Submessage.InfoDestination { guid_prefix: destination_prefix(p, d) })
-        let outcome: Result<(), blood_rtps.Error> = try {
-            let k = 0
-            for i in 0..pendings.len() {
-                if pendings[i].to == d {
-                    match pendings[i].action {
-                        .Data { .. } => {
-                            m.push(blood_rtps.action_submessage(pendings[i].action, held[k].view_of())?)
-                            k += 1
-                        },
-                        _ => m.push(blood_rtps.action_submessage(pendings[i].action, [])?),
+        let spans = message_spans(pendings, idx.view_of().to_vec())
+        for span in spans {
+            let (from, to) = span
+            // The payloads are collected first, so that they outlive the message that borrows them.
+            let held: Vec<Vec<u8>> = Vec.new<Vec<u8>>()
+            for k in from..to {
+                if carries_payload(pendings[idx[k]].action) {
+                    held.push(pendings[idx[k]].payload.view_of().to_vec())
+                }
+            }
+            let m = blood_rtps.Message.new(header(p))
+            m.push(blood_rtps.Submessage.InfoDestination { guid_prefix: destination_prefix(p, d) })
+            let outcome: Result<(), blood_rtps.Error> = try {
+                let j = 0
+                for k in from..to {
+                    if carries_payload(pendings[idx[k]].action) {
+                        m.push(blood_rtps.action_submessage(pendings[idx[k]].action, held[j].view_of())?)
+                        j += 1
+                    } else {
+                        m.push(blood_rtps.action_submessage(pendings[idx[k]].action, [])?)
                     }
                 }
             }
+            match outcome {
+                .Ok(_) => (),
+                .Err(_) => return out,
+            }
+            let bytes = match encoded(p, m) {
+                .Ok(b) => b,
+                .Err(_) => return out,
+            }
+            out.push(Datagram { to: d, bytes })
         }
-        match outcome {
-            .Ok(_) => (),
-            .Err(_) => return out,
-        }
-        let bytes = match encoded(p, m) {
-            .Ok(b) => b,
-            .Err(_) => return out,
-        }
-        out.push(Datagram { to: d, bytes })
     }
     out
 }

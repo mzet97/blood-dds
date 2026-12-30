@@ -153,3 +153,30 @@ fn trim_queue(mut p: Participant, i: u64) {
         p.endpoints[i].queue.drop_front(1)
     }
 }
+
+/// One DATA_FRAG for the reception state `k` of local reader `i` (§ 8.3.8.3): the fragments
+/// are re-assembled whatever the order they arrive in. When both ends are reliable a complete
+/// sample is delivered in order and what is still missing is asked for on the next HEARTBEAT
+/// or HEARTBEAT_FRAG (§ 8.4.14.1); under BEST_EFFORT nothing is asked for, and a sample that
+/// completes above a gap is delivered as it is.
+fn receive_user_fragment(mut p: Participant, mut out: Vec<Pending>, i: u64, k: u64, writer: blood_rtps.Guid, sn: u64, first: u32, n: u16, fragment_size: u16, sample_size: u32, kind: u8, payload: [u8], meta: Vec<blood_rtps.Locator>) {
+    let actions = p.endpoints[i].readers[k].state.on_data_frag(sn, first, n, fragment_size, sample_size, kind, payload, p.now_ns)
+    if p.endpoints[i].readers[k].reliable {
+        queue_to_each(mut out, actions, meta, p.endpoints[i].writer)
+        deliver_ready(mut p, i, k, writer)
+        return
+    }
+    deliver_ready(mut p, i, k, writer)
+    deliver_unordered(mut p, i, k, writer)
+}
+
+/// Best effort: what the reception state holds above a gap is delivered as it is — nothing
+/// will fill the gap — and the state lets go of it.
+fn deliver_unordered(mut p: Participant, i: u64, k: u64, writer: blood_rtps.Guid) {
+    let held = std.mem.take(mut p.endpoints[i].readers[k].state.pending)
+    for s in move held {
+        p.endpoints[i].queue.push(RawSample { writer, sn: s.sn, payload: s.payload, kind: s.kind })
+        p.stats.samples_received += 1
+    }
+    trim_queue(mut p, i)
+}

@@ -12,6 +12,7 @@ pub fn Participant.on_timer(mut p: Participant, now_ns: u64) -> Vec<Datagram> {
     }
     p.now_ns = now_ns
     expire_leases(mut p)
+    expire_reassembly(mut p)
     let out: Vec<Datagram> = Vec.new<Datagram>()
     if now_ns >= p.next_announce_ns {
         p.next_announce_ns = now_ns + p.config.announce_every_ns
@@ -44,6 +45,19 @@ fn expire_leases(mut p: Participant) {
             p.stats.expired += 1
         } else {
             i += 1
+        }
+    }
+}
+
+/// Gives up, in every reader of ours, the samples whose fragments did not all arrive within
+/// the re-assembly time (§ 8.3.8.3 leaves that bound to implementations). Nothing is sent: the
+/// next HEARTBEAT finds the number missing as a whole and asks for it so.
+fn expire_reassembly(mut p: Participant) {
+    for i in 0..p.endpoints.len() {
+        if !p.endpoints[i].is_writer {
+            for k in 0..p.endpoints[i].readers.len() {
+                p.endpoints[i].readers[k].state.expire(p.now_ns)
+            }
         }
     }
 }

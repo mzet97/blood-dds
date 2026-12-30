@@ -44,8 +44,9 @@ fn writer_metatraffic(p: Participant, i: u64) -> Vec<blood_rtps.Locator> {
 }
 
 /// Writes a sample from `writer` to every matched reader. A RELIABLE writer keeps the sample
-/// for retransmission, sends the DATA to the readers and a HEARTBEAT after it; a BEST_EFFORT
-/// writer sends the DATA alone.
+/// for retransmission, sends it — as DATA_FRAGs when it does not fit one datagram (§ 8.4.14.1)
+/// — to the readers and a HEARTBEAT after it; a BEST_EFFORT writer sends the sample, in
+/// fragments too when it must, and keeps nothing.
 pub fn Participant.write(mut p: Participant, writer: blood_rtps.Guid, move payload: Vec<u8>) -> Result<Vec<Datagram>, str> {
     let i = match Participant.endpoint(p, writer) {
         .Some(i) => i,
@@ -59,17 +60,35 @@ pub fn Participant.write(mut p: Participant, writer: blood_rtps.Guid, move paylo
     if p.endpoints[i].qos.reliable {
         let (sn, actions) = p.endpoints[i].writer.write(padded)
         for a in move actions {
-            match a {
-                .Data { sn, .. } => queue_to_each(mut pendings, [a], reader_locators(p, i), p.endpoints[i].writer),
-                _ => queue_to_each(mut pendings, [a], writer_metatraffic(p, i), p.endpoints[i].writer),
+            if carries_payload(a) {
+                queue_to_each(mut pendings, [a], reader_locators(p, i), p.endpoints[i].writer)
+            } else {
+                queue_to_each(mut pendings, [a], writer_metatraffic(p, i), p.endpoints[i].writer)
             }
         }
     } else {
         // Best effort: the DATA goes out as it is, to every matched reader; nothing is kept.
         p.endpoints[i].last_sn += 1
         let sn = p.endpoints[i].last_sn
-        for l in reader_locators(p, i) {
-            pendings.push(Pending { to: l, action: blood_rtps.Action.Data { writer, reader: .None, sn, kind: blood_rtps.CHANGE_ALIVE }, payload: padded.view_of().to_vec() })
+        let dests = reader_locators(p, i)
+        if padded.len() > FRAGMENT_SIZE.to_u64() {
+            // Too large for one datagram: DATA_FRAGs of the same size a reliable writer cuts.
+            let sample_size = padded.len().to_u32()
+            let count = blood_rtps.fragment_count(padded.len(), FRAGMENT_SIZE)
+            let first: u32 = 1
+            while first <= count {
+                let offset = blood_rtps.fragment_offset(first, FRAGMENT_SIZE)
+                let len = blood_rtps.fragment_len(first, 1, FRAGMENT_SIZE, sample_size)
+                let action = blood_rtps.Action.DataFrag { writer, reader: .None, sn, kind: blood_rtps.CHANGE_ALIVE, first, n: 1, fragment_size: FRAGMENT_SIZE, sample_size }
+                for l in dests {
+                    pendings.push(Pending { to: l, action: action_copy(action), payload: padded.view_of()[offset .. offset + len].to_vec() })
+                }
+                first += 1
+            }
+        } else {
+            for l in dests {
+                pendings.push(Pending { to: l, action: blood_rtps.Action.Data { writer, reader: .None, sn, kind: blood_rtps.CHANGE_ALIVE }, payload: padded.view_of().to_vec() })
+            }
         }
     }
     .Ok(emit(p, pendings))

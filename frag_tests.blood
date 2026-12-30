@@ -1,0 +1,240 @@
+// Large data in the participant (RTPS 2.5 §§ 8.3.8.3, 8.3.8.7, 8.3.8.12, 8.4.14.1): a sample
+// too long for one datagram leaves as DATA_FRAGs, is re-assembled by the reader, and a lost
+// fragment is asked for by NACK_FRAG. The harness is in sim_tests.blood.
+
+/// A CDR_LE sample of `len` octets: the encapsulation, then filler from `tag` and the offset.
+fn big_sample(tag: u8, len: u64) -> Vec<u8> {
+    let v: Vec<u8> = Vec.with_capacity<u8>(len)
+    v.push_bytes([0, 1, 0, 0])
+    let i: u64 = 4
+    while i < len {
+        v.push((((tag.to_u64() + i) & 0x7f) | 0x80).to_u8())
+        i += 1
+    }
+    v
+}
+
+fn same_bytes(a: Vec<u8>, b: Vec<u8>) -> bool {
+    if a.len() != b.len() {
+        return false
+    }
+    for i in 0..a.len() {
+        if a[i] != b[i] {
+            return false
+        }
+    }
+    true
+}
+
+/// No datagram above what a UDP socket on this host carries (ENV-17: 1472 octets).
+fn assert_small(datagrams: Vec<blood_dds.Datagram>) {
+    for d in datagrams {
+        assert d.bytes.len() <= 1472
+    }
+}
+
+/// The submessage ids of a datagram, in order; INFO_DST is left out.
+fn kinds(bytes: Vec<u8>) -> Vec<u8> fails { blood_rtps.Error } {
+    let stats = blood_rtps.ParseStats.new()
+    let m = blood_rtps.decode(bytes, mut stats)?
+    let out: Vec<u8> = Vec.new<u8>()
+    for s in m.submessages {
+        match s {
+            .Data { .. } => out.push(0x15),
+            .DataFrag { .. } => out.push(0x16),
+            .Heartbeat { .. } => out.push(0x07),
+            .HeartbeatFrag { .. } => out.push(0x13),
+            .AckNack { .. } => out.push(0x06),
+            .NackFrag { .. } => out.push(0x12),
+            .Gap { .. } => out.push(0x08),
+            _ => (),
+        }
+    }
+    out
+}
+
+fn count_kind(datagrams: Vec<blood_dds.Datagram>, id: u8) -> u64 fails { blood_rtps.Error } {
+    let n: u64 = 0
+    for d in datagrams {
+        if kinds(d.bytes)?.contains(id) {
+            n += 1
+        }
+    }
+    n
+}
+
+fn ok_q(move r: Result<blood_dds.Qos, str>) -> blood_dds.Qos {
+    match r {
+        .Ok(q) => q,
+        .Err(msg) => {
+            assert false
+            blood_dds.Qos.reliable()
+        },
+    }
+}
+
+test "a sample too long for one datagram leaves as DATA_FRAGs, one datagram each within 1472 octets, and arrives whole" {
+    let l = discovered(blood_dds.Qos.reliable())
+    let out = ok_sends(move l.a.write(l.w, big_sample(1, 5000)))
+    // 5000 octets in fragments of blood_dds.FRAGMENT_SIZE: four DATA_FRAGs, then a HEARTBEAT.
+    assert out.len() == 5
+    assert_small(out)
+    assert count_kind(out, 0x16)? == 4 && count_kind(out, 0x07)? == 1
+    assert out[0].bytes.len() <= 1472 && out[0].bytes.len() > 1344
+    send_all(mut l.net, 1, out)
+    pump(mut l)
+    let got = b_take(mut l)
+    assert got.len() == 1 && got[0].sn == 1 && same_bytes(got[0].payload, big_sample(1, 5000))
+    // A large one: 20000 octets, fifteen fragments, and still nothing above the ceiling.
+    let big = ok_sends(move l.a.write(l.w, big_sample(9, 20000)))
+    assert big.len() == 16
+    assert_small(big)
+    send_all(mut l.net, 1, big)
+    pump(mut l)
+    let more = b_take(mut l)
+    assert more.len() == 1 && more[0].sn == 2 && same_bytes(more[0].payload, big_sample(9, 20000))
+}
+
+test "a fragment lost is asked for by NACK_FRAG and the repaired sample arrives once" {
+    let l = discovered(blood_dds.Qos.reliable())
+    let out = ok_sends(move l.a.write(l.w, big_sample(2, 5000)))
+    // The second datagram — fragment 2 — is lost; the rest and the HEARTBEAT arrive.
+    send_losing(mut l.net, 1, out, 1)
+    // B answers the HEARTBEAT with an ACKNACK that asks for nothing and a NACK_FRAG for
+    // fragment 2; A sends it with a HEARTBEAT_FRAG; B completes the sample and confirms.
+    pump(mut l)
+    let got = b_take(mut l)
+    assert got.len() == 1 && got[0].sn == 1 && same_bytes(got[0].payload, big_sample(2, 5000))
+    tick(mut l)
+    assert b_take(mut l).len() == 0
+}
+
+test "a fragment whose repair never comes is given up after the re-assembly time; the next heartbeat asks for the whole sample and it arrives" {
+    let l = discovered(blood_dds.Qos.reliable())
+    let out = ok_sends(move l.a.write(l.w, big_sample(3, 5000)))
+    send_losing(mut l.net, 1, out, 1)
+    // B takes everything, but none of its answers reaches A.
+    while l.net.pending(2) > 0 {
+        handle_one(mut l, 2)
+    }
+    assert b_take(mut l).len() == 0
+    // Three fragments of sample 1 are held, waiting for the second.
+    assert l.b.endpoints[0].readers[0].state.parts.len() == 1
+    assert l.b.endpoints[0].readers[0].state.parts[0].fragments == 4
+    // Half a minute passes with both timers firing — A keeps announcing, so B keeps it — and
+    // none of B's answers reaching A: on the thirtieth second B gives the incomplete sample up.
+    let t0 = l.net.now_ns
+    let s: u64 = 1
+    while s <= 31 {
+        let t = t0 + s * 1000000000
+        l.net.advance_to(t)
+        send_all(mut l.net, 1, l.a.on_timer(t))
+        // A takes everything and answers; B takes everything too, but none of its answers
+        // reaches A.
+        send_all(mut l.net, 2, l.b.on_timer(t))
+        pump_host(mut l, 1)
+        while l.net.pending(2) > 0 {
+            handle_one(mut l, 2)
+        }
+        s += 1
+    }
+    assert l.b.endpoints[0].readers[0].state.parts.len() == 0
+    assert l.b.endpoints[0].readers[0].state.frag_stats.expired == 1
+    // A's next HEARTBEAT now finds nothing held of sample 1: B asks for it as a whole, and A
+    // sends every fragment again.
+    let after = t0 + 32000000000
+    l.net.advance_to(after)
+    assert blood_dds.Participant.matched(l.a, l.w) == 1 && blood_dds.Participant.matched(l.b, l.r) == 1
+    let beats = l.a.on_timer(after)
+    send_all(mut l.net, 1, beats)
+    pump(mut l)
+    assert l.b.endpoints[0].readers[0].state.last_sn == 1
+    let got = b_take(mut l)
+    assert got.len() == 1 && got[0].sn == 1 && same_bytes(got[0].payload, big_sample(3, 5000))
+}
+
+test "fragments cut by another writer — another fragment size, several in one submessage — are re-assembled too" {
+    let l = discovered(blood_dds.Qos.reliable())
+    // From A's writer, as if A fragmented at 1000 octets: fragments 1 and 2 in one DATA_FRAG.
+    let s = big_sample(4, 2500)
+    let first = blood_rtps.Message.new(blood_rtps.MessageHeader { version: blood_rtps.PROTOCOL_VERSION, vendor_id: blood_rtps.VENDORID_UNKNOWN, guid_prefix: l.a.config.prefix })
+    first.push(blood_rtps.Submessage.InfoDestination { guid_prefix: l.b.config.prefix })
+    first.push(blood_rtps.Submessage.DataFrag {
+        reader_id: l.r.entity_id,
+        writer_id: l.w.entity_id,
+        writer_sn: blood_rtps.SequenceNumber.from_u64(1),
+        fragment_starting_num: 1,
+        fragments_in_submessage: 2,
+        fragment_size: 1000,
+        sample_size: 2500,
+        inline_qos: [],
+        payload: s.view_of()[0..2000],
+        payload_is_key: false,
+    })
+    let bytes1 = blood_rtps.encode(first, .LittleEndian)?
+    assert l.b.on_datagram(bytes1, l.a.metatraffic).len() == 0
+    assert b_take(mut l).len() == 0
+    let last = blood_rtps.Message.new(blood_rtps.MessageHeader { version: blood_rtps.PROTOCOL_VERSION, vendor_id: blood_rtps.VENDORID_UNKNOWN, guid_prefix: l.a.config.prefix })
+    last.push(blood_rtps.Submessage.InfoDestination { guid_prefix: l.b.config.prefix })
+    last.push(blood_rtps.Submessage.DataFrag {
+        reader_id: l.r.entity_id,
+        writer_id: l.w.entity_id,
+        writer_sn: blood_rtps.SequenceNumber.from_u64(1),
+        fragment_starting_num: 3,
+        fragments_in_submessage: 1,
+        fragment_size: 1000,
+        sample_size: 2500,
+        inline_qos: [],
+        payload: s.view_of()[2000..2500],
+        payload_is_key: false,
+    })
+    let bytes2 = blood_rtps.encode(last, .LittleEndian)?
+    assert l.b.on_datagram(bytes2, l.a.metatraffic).len() == 0
+    let got = b_take(mut l)
+    assert got.len() == 1 && same_bytes(got[0].payload, s)
+}
+
+test "a BEST_EFFORT writer's large sample travels as DATA_FRAGs too, without a heartbeat, and is delivered" {
+    let l = discovered(blood_dds.Qos.best_effort())
+    let out = ok_sends(move l.a.write(l.w, big_sample(5, 3000)))
+    assert out.len() == 3
+    assert_small(out)
+    assert count_kind(out, 0x16)? == 3 && count_kind(out, 0x07)? == 0
+    send_all(mut l.net, 1, out)
+    pump(mut l)
+    let got = b_take(mut l)
+    assert got.len() == 1 && got[0].sn == 1 && same_bytes(got[0].payload, big_sample(5, 3000))
+}
+
+test "a reader that matches a TRANSIENT_LOCAL writer after it wrote gets its history; with VOLATILE it gets nothing from before" {
+    let qos = ok_q(move blood_dds.Qos.with_depth(blood_dds.Qos.transient_local(), 3))
+    let l = pair_lab(qos)
+    // Three samples before anyone listens: nothing goes out.
+    for n in 1..4 {
+        assert a_write(mut l, n.to_u8()).len() == 0
+    }
+    send_all(mut l.net, 1, l.a.on_timer(start_ns()))
+    pump(mut l)
+    tick(mut l)
+    let got = b_take(mut l)
+    assert got.len() == 3 && got[0].sn == 1 && got[1].sn == 2 && got[2].sn == 3
+    // The same with a VOLATILE writer: the reader starts after the last number.
+    let vqos = ok_q(move blood_dds.Qos.with_depth(blood_dds.Qos.reliable(), 3))
+    let v = pair_lab(vqos)
+    for n in 1..4 {
+        a_write(mut v, n.to_u8())
+    }
+    send_all(mut v.net, 1, v.a.on_timer(start_ns()))
+    pump(mut v)
+    tick(mut v)
+    assert b_take(mut v).len() == 0
+    // From now on both deliver what is written.
+    send_all(mut l.net, 1, a_write(mut l, 4))
+    pump(mut l)
+    send_all(mut v.net, 1, a_write(mut v, 4))
+    pump(mut v)
+    let late = b_take(mut l)
+    assert late.len() == 1 && late[0].sn == 4
+    let fresh = b_take(mut v)
+    assert fresh.len() == 1 && fresh[0].sn == 4
+}

@@ -94,15 +94,73 @@ fn on_acknack(mut p: Participant, mut out: Vec<Pending>, src: blood_rtps.GuidPre
                         .None => meta,
                     }
                     let actions = p.endpoints[i].writer.on_acknack(reader, reader_sn_state, count)
+                    // The DATA — or the DATA_FRAGs of a repair in fragments — goes to the
+                    // reader itself; the HEARTBEAT_FRAG and the HEARTBEAT to its metatraffic.
                     for a in move actions {
-                        match a {
-                            .Data { sn, .. } => queue_to_each(mut out, [a], own, p.endpoints[i].writer),
-                            _ => queue_to_each(mut out, [a], meta, p.endpoints[i].writer),
+                        if carries_payload(a) {
+                            queue_to_each(mut out, [a], own, p.endpoints[i].writer)
+                        } else {
+                            queue_to_each(mut out, [a], meta, p.endpoints[i].writer)
                         }
                     }
                 }
             },
             .None => (),
         },
+    }
+}
+
+/// A HEARTBEAT_FRAG from a remote user writer (§ 8.3.8.7): every reliable reader of ours
+/// matched with it answers with a NACK_FRAG for the fragments it still lacks of that sample,
+/// if any; what the fragments completed is delivered.
+fn on_heartbeat_frag(mut p: Participant, mut out: Vec<Pending>, src: blood_rtps.GuidPrefix, reader_id: blood_rtps.EntityId, writer_id: blood_rtps.EntityId, sn: u64, last_fragment_num: u32, count: u32) {
+    if src == p.config.prefix || writer_id.is_builtin() {
+        return
+    }
+    let writer = blood_rtps.Guid { prefix: src, entity_id: writer_id }
+    let meta = metatraffic_of(p, writer.prefix)
+    for i in 0..p.endpoints.len() {
+        if !p.endpoints[i].is_writer {
+            match reader_state_index(p, i, writer) {
+                .Some(k) => {
+                    if p.endpoints[i].readers[k].reliable {
+                        let actions = p.endpoints[i].readers[k].state.on_heartbeat_frag(sn, last_fragment_num, count)
+                        queue_to_each(mut out, actions, meta, p.endpoints[i].writer)
+                        deliver_ready(mut p, i, k, writer)
+                    }
+                },
+                .None => (),
+            }
+        }
+    }
+}
+
+/// A NACK_FRAG for one of our user writers (§ 8.3.8.12, Table 8.50): the fragments the reader
+/// lacks are sent again, to the reader's own locator as a retransmission is, and the
+/// HEARTBEAT_FRAG that follows to its participant's metatraffic locators.
+fn on_nackfrag(mut p: Participant, mut out: Vec<Pending>, src: blood_rtps.GuidPrefix, reader_id: blood_rtps.EntityId, writer_id: blood_rtps.EntityId, sn: u64, fragment_number_state: blood_rtps.FragmentNumberSet, count: u32) {
+    if src == p.config.prefix || writer_id.is_builtin() {
+        return
+    }
+    let reader = blood_rtps.Guid { prefix: src, entity_id: reader_id }
+    let meta = metatraffic_of(p, src)
+    match Participant.endpoint(p, blood_rtps.Guid { prefix: p.config.prefix, entity_id: writer_id }) {
+        .Some(i) => {
+            if p.endpoints[i].is_writer && p.endpoints[i].qos.reliable {
+                let own = match user_locator_of(p, reader) {
+                    .Some(l) => single(l),
+                    .None => meta,
+                }
+                let actions = p.endpoints[i].writer.on_nackfrag(reader, sn, fragment_number_state, count)
+                for a in move actions {
+                    if carries_payload(a) {
+                        queue_to_each(mut out, [a], own, p.endpoints[i].writer)
+                    } else {
+                        queue_to_each(mut out, [a], meta, p.endpoints[i].writer)
+                    }
+                }
+            }
+        },
+        .None => (),
     }
 }
