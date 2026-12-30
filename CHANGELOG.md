@@ -4,6 +4,21 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [SemVer](https://semver.org/).
 
+## [0.1.1] - 2026-12-30
+
+The library of 0.1.0 unchanged; the README's install recipe corrected.
+
+[0.1.1]: https://github.com/mzet97/blood-dds/releases/tag/v0.1.1
+
+### Fixed
+- The install recipe of the README. `blood pkg add github:mzet97/blood-dds@…` stops with
+  "authority approval required (no files modified)" — exit 3, nothing added — when the program
+  does not declare `blood_udp`, a transitive dependency that uses host services; and a `Grant`
+  whose `via` does not start at a root `Dep` is refused. The recipe now adds `blood_udp` with
+  `--caps .Net,.Clock` first, then `blood-dds`, `blood-rtps` and `blood_cdr`, and names the
+  hand-written `Grant` form as the alternative. Both verified against GitHub
+  (`docs/evidence/m2-publish.log`).
+
 ## [0.1.0] - 2026-12-30
 
 The first release: DDSI-RTPS 2.5 over UDP/IPv4 with SPDP and SEDP by unicast, a typed API,
@@ -55,7 +70,9 @@ and the interoperability with CycloneDDS of the matrix (docs/interop.md).
   and the interop matrix — the control (`m2-case-a.log`), Blood → Blood (`m2-case-b.log`),
   Rust → Blood (`m2-case-c.log`), Blood → Rust (`m2-case-d.log`), what must not match and a
   control (`m2-case-e.log`), a restarted peer (`m2-case-f.log`) — and the independence audit
-  (`m2-audit.log`).
+  (`m2-audit.log`). The publication record (`m2-publish.log`): the GitHub repositories and
+  their tags, a clean consumer that adds `blood-dds@v0.1.0` from GitHub and runs, and the
+  blood.so/submit form.
 - The interoperability examples of the contract (§ 7.1), `examples/interop_pub.blood` and
   `examples/interop_sub.blood` over `interop.blood`: `DDS_DOMAIN_ID`, `DDS_TOPIC_NAME`,
   `DDS_PUB_COUNT`, and the variables of the laboratory — `DDS_ADDRESS`, `DDS_PARTICIPANT_INDEX`,

@@ -1,6 +1,6 @@
 Package {
     name: "blood_dds"
-    version: "0.1.0"
+    version: "0.1.1"
     deps: [
         Dep { name: "blood_cdr", source: .Git { url: "https://github.com/mzet97/blood-cdr.git", tag: "v0.1.1" } }
         Dep { name: "blood_rtps", source: .Git { url: "https://github.com/mzet97/blood-rtps.git", tag: "v0.2.0" } }

@@ -65,9 +65,9 @@ version already on `PATH`, no download happens (`BLOOD_TOOLCHAIN_AUTO=1` only si
   repositories clone anonymously (a private or missing repository asks for credentials).
 - **A tagged release declares its dependencies by tag instead**: `.Git { url: "https://github.com/mzet97/<repo>.git", tag: "vX.Y.Z" }`,
   written by hand in `package.blood` (or by `blood pkg add github:mzet97/<repo>@vX.Y.Z --name <package>`),
-  and `blood pkg lock` resolves the tags from GitHub. `blood-dds@v0.1.0` does so for
-  `blood-cdr@v0.1.1`, `blood-rtps@v0.2.0` and `blood-udp@v0.2.0`; a package whose manifest
-  names `file://` paths can be fetched by no one else.
+  and `blood pkg lock` resolves the tags from GitHub. Every tagged release of `blood-dds`
+  does so for `blood-cdr@v0.1.1`, `blood-rtps@v0.2.0` and `blood-udp@v0.2.0`; a package whose
+  manifest names `file://` paths can be fetched by no one else.
 - `package.lock` records `name`, `url`, `version`, `ref`, `commit` and a `blake3:` content hash.
 - **Capability grants live in the lock.** A dependency that uses host services must be
   granted them by its consumer: `Dep { name: "blood_udp", source: …, caps: [.Net, .Clock] }`.
@@ -75,11 +75,15 @@ version already on `PATH`, no download happens (`BLOOD_TOOLCHAIN_AUTO=1` only si
   until `blood pkg lock` has written `caps: [.Clock, .Net]` into that dependency's `LockedDep`;
   `blood pkg update <name>` keeps the grant. `std.sys.Poll` is satisfied by `.Net` (or `.Fs`,
   `.Process`, `.Tty`); `Reactor.wait` also reads `std.sys.Clock`, hence `.Clock`.
-- **A transitive dependency that uses host services needs a `Grant`.** A program depending on
-  `blood_dds` alone declares `Dep { name: "blood_dds", …, caps: [.Net, .Clock] }` and, for
-  `blood_udp` below it, `grants: [Grant { via: ["blood_dds", "blood_udp"], caps: [.Clock, .Net] }]`
-  — the line `blood pkg add` prints ("authority approval required (no files modified)").
-  Without it `blood pkg lock` refuses the tree. A direct dependency cannot also have a `Grant`.
+- **A transitive dependency that uses host services stops `blood pkg add`.** Adding
+  `blood-dds` to a program that does not declare `blood_udp` exits 3 with "authority approval
+  required (no files modified)": the tool prints `Grant { via: ["blood_dds", "blood_udp"],
+  caps: [.Clock, .Net] }` and changes nothing, and a `Grant` whose `via` does not start at a
+  root `Dep` is refused ("the grant's via must start at a root Dep"). Two ways work: declare
+  `blood_udp` as a direct dependency with `--caps .Net,.Clock` **before** adding `blood-dds`
+  (no `Grant` then; a direct dependency cannot also have one) — what the README and the clean
+  consumer do — or write the `Dep` on `blood_dds` and the `Grant` by hand in `package.blood`
+  and run `blood pkg lock`.
 - **A fetched package's transitive dependencies may not use `file://` URLs**: "`blood_cdr` of
   `blood_dds` uses local Git URL … only direct root dependencies may use local paths or file://
   URLs (use an https:// URL, or set `BLOOD_PKG_ALLOW_LOCAL=1` for local testing)". A release

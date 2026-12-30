@@ -142,31 +142,33 @@ CycloneDDS → Blood, Blood → CycloneDDS, what must not match, a restarted pee
 
 ## Install
 
-`blood_dds` is published at `v0.1.0` and depends on the published libraries by tag, so
+`blood_dds` is published at `v0.1.1` (the library of `v0.1.0`; that tag's README had an install
+recipe that stops at the first command) and depends on the published libraries by tag, so
 everything resolves from GitHub:
 
 ```sh
-blood pkg add github:mzet97/blood-dds@v0.1.0 --name blood_dds --caps .Net,.Clock
-blood pkg add github:mzet97/blood-rtps@v0.2.0 --name blood_rtps     # its Guid and Locator are in the API
-blood pkg add github:mzet97/blood-cdr@v0.1.1 --name blood_cdr       # to implement a type
+blood pkg add github:mzet97/blood-udp@v0.2.0 --name blood_udp --caps .Net,.Clock
+blood pkg add github:mzet97/blood-dds@v0.1.1 --name blood_dds --caps .Net,.Clock
+blood pkg add github:mzet97/blood-rtps@v0.2.0 --name blood_rtps
+blood pkg add github:mzet97/blood-cdr@v0.1.1 --name blood_cdr
 blood pkg lock
 ```
 
 `--name` is needed because repository names use a dash and package names an underscore.
-`blood_dds` uses host services (sockets, `Poll`, the clock), so a consumer grants them with
-`--caps`; and `blood_udp`, which `blood_dds` depends on, uses them too — `blood pkg add` prints
-the one `Grant` the lock needs, which goes into `package.blood`:
+`blood_dds` and `blood_udp` use host services (sockets, `Poll`, the clock), so a consumer
+grants them with `--caps`. **Add `blood_udp` first, as a direct dependency:** `blood_dds`
+depends on it, and `blood pkg add` of a package whose transitive dependency needs capabilities
+stops with "authority approval required (no files modified)" — it prints the `Grant` it wants
+and adds nothing. Declared directly, no `Grant` is needed (a direct dependency cannot also have
+one). `blood_rtps` and `blood_cdr` are direct dependencies too: the API shows `blood_rtps.Guid`
+and `Locator`, a type is implemented over `blood_cdr`, and Blood 0.0.26 refuses a reference to
+a package that is not declared. A clean consumer doing exactly this, from GitHub, is in
+[docs/evidence/m2-publish.log](docs/evidence/m2-publish.log).
 
-```blood
-    grants: [
-        Grant { via: ["blood_dds", "blood_udp"], caps: [.Clock, .Net] }
-    ]
-```
-
-`blood check` refuses the dependency until the lock has recorded both. Blood 0.0.26 also
-refuses a reference to a package that is not declared, which is why `blood_rtps` (the `Guid` of
-`SampleInfo`) and `blood_cdr` (the encoder of a type) are direct dependencies of any real
-program. A clean consumer doing exactly this is in [docs/evidence/m2-publish.log](docs/evidence/m2-publish.log).
+The other form the language accepts is a hand-written manifest: `Dep { name: "blood_dds", …,
+caps: [.Clock, .Net] }` with `grants: [Grant { via: ["blood_dds", "blood_udp"], caps: [.Clock,
+.Net] }]` next to the direct dependencies on `blood_rtps` and `blood_cdr`; `blood pkg lock`
+verifies the same four packages.
 
 ## RTPS with explicit destinations (M1 examples)
 

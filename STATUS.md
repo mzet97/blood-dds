@@ -1,6 +1,6 @@
 # STATUS
 
-Estado do BloodDDS em 2026-12-30, 05h15 (horário de Brasília). Este arquivo é o primeiro a ser
+Estado do BloodDDS em 2026-12-30, 05h30 (horário de Brasília). Este arquivo é o primeiro a ser
 lido ao retomar: ele diz o que está verificado, o que mudou, o que falhou de forma reproduzível,
 o que falta testar e qual é o próximo comando útil.
 
@@ -44,10 +44,12 @@ atendido, com uma pendência declarada: a captura independente do Caso D (ENV-21
 - **`blood_dds` consumível do GitHub.** O Blood 0.0.26 recusa dependência transitiva com
   `file://` ("only direct root dependencies may use local paths or file:// URLs"); as
   dependências do `blood_dds` (raiz e `examples/`) passaram a ser as tags publicadas
-  (`https://github.com/mzet97/…`), `blood pkg lock` → 3 verified. Um consumidor precisa ainda
-  de um `Grant { via: ["blood_dds", "blood_udp"], caps: [.Clock, .Net] }` (o que o
-  `blood pkg add` imprime) e de declarar `blood_rtps`/`blood_cdr` (referência a pacote não
-  declarado é recusada) — está no README e em `docs/environment.md`.
+  (`https://github.com/mzet97/…`), `blood pkg lock` → 3 verified. Um consumidor declara
+  `blood_udp` como dependência direta com `caps` **antes** de adicionar `blood-dds` (o
+  `blood pkg add` para com "authority approval required (no files modified)" quando uma
+  dependência transitiva precisa de `Grant`) e declara também `blood_rtps`/`blood_cdr`
+  (referência a pacote não declarado é recusada) — está no README e em
+  `docs/environment.md`; a forma com `Grant` escrito à mão também foi verificada.
 - **Documentos reescritos com fatos verificados**: `docs/conformance.md` (ENV-22, ENV-23,
   AUDIT-01/02 do M2, DISC-03, REL-02, CDR-06, API-01, INTEROP-A…F, PUB-02), `docs/interop.md`
   (configuração fixa do CycloneDDS, as seis correções e o desvio, matriz, E e F),
@@ -79,15 +81,16 @@ atendido, com uma pendência declarada: a captura independente do Caso D (ENV-21
 
 | Repositório | Tag | Commit | blood.so |
 |---|---|---|---|
-| https://github.com/mzet97/blood-cdr | v0.1.0 / **v0.1.1** | `cfa1057` / `f8ea2f4` | "passed a source check" (v0.1.0); v0.1.1: ver `m2-publish.log` |
-| https://github.com/mzet97/blood-rtps | v0.1.0 / **v0.2.0** | `8b5f880` / `6a8a6c7` | idem |
-| https://github.com/mzet97/blood-udp | v0.1.0 / **v0.2.0** | `f2a3fb2` / `bebf8b2` | idem |
-| https://github.com/mzet97/blood-dds | **v0.1.0** | o commit de fechamento do M2 | ver `m2-publish.log` |
+| https://github.com/mzet97/blood-cdr | v0.1.0 / **v0.1.1** | `cfa1057` / `f8ea2f4` | listado ("already listed", Source listing em v0.1.0); v0.1.1 entra na checagem horária |
+| https://github.com/mzet97/blood-rtps | v0.1.0 / **v0.2.0** | `8b5f880` / `6a8a6c7` | listado (idem); v0.2.0 entra na checagem horária |
+| https://github.com/mzet97/blood-udp | v0.1.0 / **v0.2.0** | `f2a3fb2` / `bebf8b2` | listado (idem); v0.2.0 entra na checagem horária |
+| https://github.com/mzet97/blood-dds | **v0.1.0** | `ef3920a` (evidências do M2) | formulário enviado em 30/12 08:25Z: "is in the source check queue"; listagem após o próximo build |
 
-O resultado do formulário e do consumidor limpo de cada tag está em `docs/evidence/m2-publish.log`
-(gerado por `bash docs/evidence/run-m2.sh publish` mais os metadados do `gh` no topo). A listagem
-no diretório depende do build do site (a cada 4 h; tópicos verificados a cada hora) e ainda não
-foi conferida em `https://blood.so/packages/`.
+Os quatro são públicos, MIT, com o tópico `blood-so`. Um consumidor limpo adiciona
+`blood-dds@v0.1.0` do GitHub (e as três bibliotecas que ele resolve), `blood pkg lock` → 4
+verified, compila e troca duas amostras tipadas em loopback: `docs/evidence/m2-publish.log`
+(`bash docs/evidence/run-m2.sh publish` mais os metadados do `gh` e o formulário no topo).
+Publicado e verificado em 30/12/2026, 08h20–08h27Z.
 
 ## Falhas reproduzíveis
 
@@ -105,7 +108,10 @@ há ordem de chegada entre sockets nem em rajada dentro de um mesmo socket (ENV-
   ("exit 0 e validado pelo destinatário", nunca "visto no fio").
 - **VendorId**: o fio anuncia `VENDORID_UNKNOWN {0,0}`; solicitar identificação de fornecedor à
   OMG é ação do dono. Observado: o CycloneDDS 0.11 aceita vendor 0 na versão 2.3 e casa.
-- **Listagem no blood.so**: conferir `https://blood.so/packages/` após o próximo build do site.
+- **Listagem no blood.so**: os três do M1 já aparecem ("already listed", Source listings em
+  v0.1.0, checados em 30/12). Falta conferir, depois do próximo build (a cada 4 h) e da
+  checagem horária de tópicos: `blood-dds` em `https://blood.so/project/mzet97--blood-dds/` e
+  as tags novas (cdr v0.1.1, rtps v0.2.0, udp v0.2.0) nas páginas dos três.
 - **Mesmo host**: sem `SO_REUSEADDR` no std, Blood e CycloneDDS não dividem a porta multicast
   do SPDP; a descoberta é por unicast aos locators que o par anuncia e ao índice fixo do
   CycloneDDS (ENV-22), ver `docs/interop.md`.
@@ -117,7 +123,8 @@ há ordem de chegada entre sockets nem em rajada dentro de um mesmo socket (ENV-
 ## Testes restantes
 
 No M2: nenhum além da captura do Caso D (bloqueada). Nenhuma linha de `docs/conformance.md`
-está em FAIL; D está em PARTIAL por ENV-21 e PUB-02 passa a PASS no registro de publicação.
+está em FAIL; D está em PARTIAL por ENV-21, e PUB-01/PUB-02 estão em PASS com a listagem das
+tags novas pendente do build do site.
 
 ## Próximo comando útil
 

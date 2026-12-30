@@ -522,13 +522,19 @@ pub fn main() -> u8 needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.St
     }
 }
 BLOOD
-    run blood pkg add github:mzet97/blood-dds@v0.1.0 --name blood_dds --caps .Net,.Clock
+    # blood_udp first, as a direct dependency with its capabilities: a transitive dependency
+    # that uses host services makes `blood pkg add` stop with "authority approval required
+    # (no files modified)" — it prints the Grant it wants and adds nothing. Declared directly,
+    # no Grant is needed (a direct dependency cannot also have one). blood_rtps and blood_cdr
+    # are direct too: the API shows their Guid, Locator and Error, and a reference to an
+    # undeclared package is refused.
+    # the release the consumer adds is the version of this repository's package.blood
+    ver="$(grep -o 'version: "[0-9][0-9.]*"' "$ROOT/BloodDDS/package.blood" | head -1 | cut -d'"' -f2)"
+    echo "# the release checked: v$ver (version of BloodDDS/package.blood)"
+    run blood pkg add "github:mzet97/blood-udp@v0.2.0" --name blood_udp --caps .Net,.Clock
+    run blood pkg add "github:mzet97/blood-dds@v$ver" --name blood_dds --caps .Net,.Clock
     run blood pkg add github:mzet97/blood-rtps@v0.2.0 --name blood_rtps
     run blood pkg add github:mzet97/blood-cdr@v0.1.1 --name blood_cdr
-    # `blood pkg add` names blood_rtps (its Guid and Locator are in the API) and prints the one
-    # Grant the lock needs: blood_udp is a transitive dependency that uses host services. The
-    # Grant goes into package.blood — the language's capability model, in the consumer.
-    sed -i 's/^}$/    grants: [\n        Grant { via: ["blood_dds", "blood_udp"], caps: [.Clock, .Net] }\n    ]\n}/' package.blood
     run blood pkg lock
     echo "--- package.blood"; cat package.blood
     echo "--- package.lock"; cat package.lock

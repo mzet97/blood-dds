@@ -21,22 +21,23 @@ blood_dds  ──►  blood_cdr   (XCDR serialization)
   `blood_dds` depends on `blood_cdr`, `blood_rtps` and `blood_udp` through
   `.Git { url: "https://github.com/mzet97/<repo>.git", tag: "vX.Y.Z" }`, so a consumer of the
   release resolves everything from GitHub (`docs/evidence/m2-publish.log`: a clean consumer
-  adds `blood-dds@v0.1.0` and runs). Between releases, while the libraries move, the same
+  adds `blood-dds` by tag and runs). Between releases, while the libraries move, the same
   dependencies are `.Git { url: "file:///mnt/d/TI/git/<repo>", branch: "main" }` sources pinned
   by `package.lock`; `blood pkg update <name>` moves a pin after a library commit.
 - Published: `github.com/mzet97/blood-cdr` (v0.1.0, v0.1.1), `blood-rtps` (v0.1.0, v0.2.0),
-  `blood-udp` (v0.1.0, v0.2.0) and `blood-dds` (v0.1.0), all MIT, topic `blood-so`
+  `blood-udp` (v0.1.0, v0.2.0) and `blood-dds` (v0.1.0; v0.1.1 the same library with the
+  README's install recipe corrected), all MIT, topic `blood-so`
   (`docs/evidence/m1-publish.log`, `m2-publish.log`).
 - **Capabilities.** No library declares `caps` or `grants` of its own (a library may use all of
   std), but `blood_udp` and `blood_dds` use host services (`std.sys.Net`, `std.sys.Poll`,
   `std.sys.Clock`), so every consumer — including `blood_dds` for its transport — grants them
   explicitly: `Dep { name: "blood_udp", source: …, caps: [.Net, .Clock] }`, followed by
-  `blood pkg lock`, which records the grant. A program that depends on `blood_dds` alone
-  grants `blood_dds` with `caps` and the transport with one `Grant { via: ["blood_dds",
-  "blood_udp"], caps: [.Clock, .Net] }` — the form `blood pkg add` prints; nothing is granted
-  beyond these, and there is no `ffi` or `allow_callbacks` anywhere. Test types
-  (`InteropTestMessage`, `OtherMessage`, the second example type) live only in
-  `blood_dds/examples`.
+  `blood pkg lock`, which records the grant. A program declares the transport as a direct
+  dependency with its `caps` — before adding `blood_dds`, because `blood pkg add` stops when a
+  transitive dependency would need a `Grant` — or writes the `Grant { via: ["blood_dds",
+  "blood_udp"], caps: [.Clock, .Net] }` by hand; nothing is granted beyond these, and there is
+  no `ffi` or `allow_callbacks` anywhere. Test types (`InteropTestMessage`, `OtherMessage`, the
+  second example type) live only in `blood_dds/examples`.
 - Package rules that constrain the layout (observed with Blood 0.0.26): `toolchain` is a
   root-only field; a `.Path` dependency must be a workspace member; only `main` may carry
   `needs` as a binary entry; a fetched package must not ship programs in the library package.
