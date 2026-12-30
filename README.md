@@ -89,7 +89,7 @@ impl blood_dds.TypeSupport for Reading {
 
 // a participant: two UDP ports of its index and one readiness loop; peers are optional
 let no_peers: Vec<blood_rtps.Locator> = []
-let opts = blood_dds.Options { domain: 0, address: std.sys.Ipv4Addr.LOCALHOST, first_index: 0, lease_s: 20, announce_every_ns: 100000000, heartbeat_every_ns: 200000000 }
+let opts = blood_dds.Options { domain: 0, address: std.sys.Ipv4Addr.LOCALHOST, first_index: 0, lease_s: 20, announce_every_ns: 100000000, heartbeat_every_ns: 200000000, response_delay_ns: blood_rtps.HEARTBEAT_RESPONSE_DELAY_NS }
 let p = match blood_dds.DomainParticipant.open(opts, move no_peers) {
     .Ok(p) => p,
     .Err(m) => { std.sys.Stdio.eprintln("cannot open: $m"); return 1u8 },

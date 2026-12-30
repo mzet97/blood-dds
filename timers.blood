@@ -1,11 +1,13 @@
 namespace blood_dds
 
-// Time (RTPS 2.5 §§ 8.4.7.4, 8.5.3.1, 8.5.5.2): the announcement and the HEARTBEATs when due,
-// and a participant whose lease ended, forgotten with its endpoints.
+// Time (RTPS 2.5 §§ 8.4.7.4, 8.4.12.2, 8.5.3.1, 8.5.5.2): the announcement and the HEARTBEATs
+// when due, the answers the readers owe to HEARTBEATs once their delay has passed, and a
+// participant whose lease ended, forgotten with its endpoints.
 
-/// The participant's clock moved to `now_ns`: the announcement is sent when due and the
-/// HEARTBEATs of the reliable writers too; a participant whose lease ended is forgotten with
-/// its endpoints. The clock never moves backwards here.
+/// The participant's clock moved to `now_ns`: the announcement is sent when due, the HEARTBEATs
+/// of the reliable writers too, and the answers the readers owe to HEARTBEATs go once their
+/// response delay has passed; a participant whose lease ended is forgotten with its endpoints.
+/// The clock never moves backwards here.
 pub fn Participant.on_timer(mut p: Participant, now_ns: u64) -> Vec<Datagram> {
     if now_ns < p.now_ns {
         return Vec.new<Datagram>()
@@ -14,23 +16,86 @@ pub fn Participant.on_timer(mut p: Participant, now_ns: u64) -> Vec<Datagram> {
     expire_leases(mut p)
     expire_reassembly(mut p)
     let out: Vec<Datagram> = Vec.new<Datagram>()
+    out.append_move(emit(p, replies(mut p, now_ns)))
     if now_ns >= p.next_announce_ns {
         p.next_announce_ns = now_ns + p.config.announce_every_ns
         out.append_move(Participant.announce(mut p))
     }
     if now_ns >= p.next_heartbeat_ns {
         p.next_heartbeat_ns = now_ns + p.config.heartbeat_every_ns
-        let pendings: Vec<Pending> = Vec.new<Pending>()
+        let beats: Vec<Pending> = Vec.new<Pending>()
         let dests = known_metatraffic(p)
         for s in 0..2 {
-            queue_to_each(mut pendings, p.sedp_writers[s].on_timer(), dests, p.sedp_writers[s])
+            queue_to_each(mut beats, p.sedp_writers[s].on_timer(), dests, p.sedp_writers[s])
         }
         for i in 0..p.endpoints.len() {
             if p.endpoints[i].is_writer && p.endpoints[i].qos.reliable {
-                queue_to_each(mut pendings, p.endpoints[i].writer.on_timer(), writer_metatraffic(p, i), p.endpoints[i].writer)
+                queue_to_each(mut beats, p.endpoints[i].writer.on_timer(), writer_metatraffic(p, i), p.endpoints[i].writer)
             }
         }
-        out.append_move(emit(p, pendings))
+        out.append_move(emit(p, beats))
+    }
+    out
+}
+
+/// When the next answer a HEARTBEAT called for is due — of the SEDP readers and of every
+/// reliable user reader — in the participant's nanoseconds; 0 when none is pending. The
+/// adapter's wait never lasts past it.
+pub fn Participant.reply_due(p: Participant) -> u64 {
+    let due: u64 = 0
+    for s in p.sedp_readers {
+        due = sooner(due, s.state.reply_due)
+    }
+    for e in p.endpoints {
+        if !e.is_writer {
+            for k in e.readers {
+                if k.reliable {
+                    due = sooner(due, k.state.reply_due)
+                }
+            }
+        }
+    }
+    due
+}
+
+/// The earlier of two deadlines, 0 meaning none.
+fn sooner(a: u64, b: u64) -> u64 {
+    if b == 0 {
+        a
+    } else if a == 0 || b < a {
+        b
+    } else {
+        a
+    }
+}
+
+/// The answers to HEARTBEATs whose response delay elapsed at `now_ns` (§ 8.4.12.2, Table 8.77
+/// T5): each reader with one pending is asked for it — an ACKNACK with what it still lacks and
+/// the NACK_FRAGs of the samples partly held — and they are queued for the writer's
+/// metatraffic locators, as the answer to a HEARTBEAT goes.
+fn replies(mut p: Participant, now_ns: u64) -> Vec<Pending> {
+    let out: Vec<Pending> = Vec.new<Pending>()
+    let due = Participant.reply_due(p)
+    if due == 0 || now_ns < due {
+        return out
+    }
+    for k in 0..p.sedp_readers.len() {
+        if p.sedp_readers[k].state.reply_due != 0 && now_ns >= p.sedp_readers[k].state.reply_due {
+            let actions = p.sedp_readers[k].state.on_timer(now_ns)
+            let meta = metatraffic_of(p, p.sedp_readers[k].writer.prefix)
+            queue_to_each(mut out, move actions, meta, p.sedp_writers[p.sedp_readers[k].stream])
+        }
+    }
+    for i in 0..p.endpoints.len() {
+        if !p.endpoints[i].is_writer {
+            for k in 0..p.endpoints[i].readers.len() {
+                if p.endpoints[i].readers[k].reliable && p.endpoints[i].readers[k].state.reply_due != 0 && now_ns >= p.endpoints[i].readers[k].state.reply_due {
+                    let actions = p.endpoints[i].readers[k].state.on_timer(now_ns)
+                    let meta = metatraffic_of(p, p.endpoints[i].readers[k].writer.prefix)
+                    queue_to_each(mut out, move actions, meta, p.endpoints[i].writer)
+                }
+            }
+        }
     }
     out
 }

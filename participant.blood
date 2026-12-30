@@ -94,6 +94,9 @@ pub struct Config {
     pub announce_every_ns: u64
     /// How often the reliable writers send a HEARTBEAT when they have a history.
     pub heartbeat_every_ns: u64
+    /// R::heartbeatResponseDelay of the reliable readers (§ 8.4.12.2): how long they wait
+    /// before answering a HEARTBEAT.
+    pub response_delay_ns: u64
     pub now_ns: u64
 }
 

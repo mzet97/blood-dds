@@ -211,6 +211,7 @@ pub fn participant(cfg: Config) -> Result<blood_dds.DomainParticipant, str> need
         lease_s: cfg.lease_s,
         announce_every_ns: 100000000,
         heartbeat_every_ns: 200000000,
+        response_delay_ns: blood_rtps.HEARTBEAT_RESPONSE_DELAY_NS,
     }
     blood_dds.DomainParticipant.open(opts, move peers)
 }
@@ -294,4 +295,21 @@ pub fn fragments_received(p: blood_dds.DomainParticipant, reader: blood_rtps.Gui
         }
     }
     total
+}
+
+/// The re-assembly state of the reader `reader` of ours, for the trace (`DDS_TRACE=1`): per
+/// writer matched, the fragments offered, the samples completed, each refusal, and the samples
+/// partly held — the first thing to look at when a large sample does not arrive.
+pub fn fragment_state(p: blood_dds.DomainParticipant, reader: blood_rtps.Guid) -> str {
+    let parts: Vec<str> = []
+    let es = p.core.endpoints
+    for i in 0..es.len() {
+        if !es[i].is_writer && es[i].guid == reader {
+            for k in 0..es[i].readers.len() {
+                let f = es[i].readers[k].state.frag_stats
+                parts.push("${blood_rtps.EntityId.text(es[i].readers[k].writer.entity_id)} offered=${f.received} done=${f.completed} dup=${f.duplicates} size=${f.refused_size} full=${f.refused_full} inconsistent=${f.inconsistent} expired=${f.expired} held=${es[i].readers[k].state.parts.len()} last_sn=${es[i].readers[k].state.last_sn} reply_due=${es[i].readers[k].state.reply_due}")
+            }
+        }
+    }
+    std.text.join(parts, "; ")
 }

@@ -4,18 +4,23 @@ namespace blood_dds
 // §§ 8.3.8.1, 8.3.8.4, 8.3.8.6; 8.4.9.2, 8.4.12.2): every one is applied to the reader or
 // writer it addresses, and the answer is queued for the addresser's metatraffic locators.
 
-/// A HEARTBEAT from a remote writer: the reader of that SEDP stream answers with what it
-/// lacks, and so does every reliable reader of ours matched with a user writer.
-fn on_heartbeat(mut p: Participant, mut out: Vec<Pending>, src: blood_rtps.GuidPrefix, reader_id: blood_rtps.EntityId, writer_id: blood_rtps.EntityId, first_sn: u64, last_sn: u64, count: u32) {
+/// A HEARTBEAT from a remote writer: the reader of that SEDP stream and every reliable reader
+/// of ours matched with a user writer note what it tells of; the answer — what they lack, or
+/// the confirmation — is not sent yet. It goes after the response delay, from the participant's
+/// timer (`Participant.replies`, § 8.4.12.2 Table 8.77 T5): a HEARTBEAT can overtake the last
+/// datagrams of a large sample, and what arrives meanwhile is no longer asked for. A HEARTBEAT
+/// with the Final flag set is advisory and asks for nothing (T2).
+fn on_heartbeat(mut p: Participant, mut out: Vec<Pending>, src: blood_rtps.GuidPrefix, reader_id: blood_rtps.EntityId, writer_id: blood_rtps.EntityId, first_sn: u64, last_sn: u64, count: u32, final: bool) {
     if src == p.config.prefix {
         return
     }
     let writer = blood_rtps.Guid { prefix: src, entity_id: writer_id }
-    let meta = metatraffic_of(p, writer.prefix)
+    let now = p.now_ns
     if is_sedp_writer(writer_id) {
         match sedp_reader_index(p, writer) {
             .Some(k) => {
-                let actions = p.sedp_readers[k].state.on_heartbeat(first_sn, last_sn, count)
+                let actions = p.sedp_readers[k].state.on_heartbeat(first_sn, last_sn, count, final, now)
+                let meta = metatraffic_of(p, writer.prefix)
                 queue_to_each(mut out, actions, meta, p.sedp_writers[p.sedp_readers[k].stream])
                 drain_sedp(mut p, mut out, k)
             },
@@ -28,7 +33,8 @@ fn on_heartbeat(mut p: Participant, mut out: Vec<Pending>, src: blood_rtps.GuidP
                 match reader_state_index(p, i, writer) {
                     .Some(k) => {
                         if p.endpoints[i].readers[k].reliable {
-                            let actions = p.endpoints[i].readers[k].state.on_heartbeat(first_sn, last_sn, count)
+                            let actions = p.endpoints[i].readers[k].state.on_heartbeat(first_sn, last_sn, count, final, now)
+                            let meta = metatraffic_of(p, writer.prefix)
                             queue_to_each(mut out, actions, meta, p.endpoints[i].writer)
                             deliver_ready(mut p, i, k, writer)
                         }
@@ -106,9 +112,10 @@ fn on_acknack(mut p: Participant, mut out: Vec<Pending>, src: blood_rtps.GuidPre
     }
 }
 
-/// A HEARTBEAT_FRAG from a remote user writer (§ 8.3.8.7): every reliable reader of ours
-/// matched with it answers with a NACK_FRAG for the fragments it still lacks of that sample,
-/// if any; what the fragments completed is delivered.
+/// A HEARTBEAT_FRAG from a remote user writer (§ 8.3.8.7): it asks the reliable readers of
+/// ours matched with the writer for an answer, which goes after the response delay like a
+/// HEARTBEAT's — a NACK_FRAG for the fragments still lacking then, if any. What the fragments
+/// completed is delivered.
 fn on_heartbeat_frag(mut p: Participant, mut out: Vec<Pending>, src: blood_rtps.GuidPrefix, reader_id: blood_rtps.EntityId, writer_id: blood_rtps.EntityId, sn: u64, last_fragment_num: u32, count: u32) {
     if src == p.config.prefix || writer_id.is_builtin() {
         return
@@ -120,7 +127,7 @@ fn on_heartbeat_frag(mut p: Participant, mut out: Vec<Pending>, src: blood_rtps.
             match reader_state_index(p, i, writer) {
                 .Some(k) => {
                     if p.endpoints[i].readers[k].reliable {
-                        let actions = p.endpoints[i].readers[k].state.on_heartbeat_frag(sn, last_fragment_num, count)
+                        let actions = p.endpoints[i].readers[k].state.on_heartbeat_frag(sn, last_fragment_num, count, p.now_ns)
                         queue_to_each(mut out, actions, meta, p.endpoints[i].writer)
                         deliver_ready(mut p, i, k, writer)
                     }

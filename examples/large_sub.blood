@@ -159,6 +159,7 @@ fn run() -> u8 needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, 
                     last_refusal = refused
                 }
                 blood_dds_examples.interop.complain("large_sub", blood_dds_examples.interop.counters(p, blood_dds.Participant.matched(p.core, reader.guid)))
+                blood_dds_examples.interop.complain("large_sub", "fragments: ${blood_dds_examples.interop.fragment_state(p, reader.guid)}")
             }
         }
     }

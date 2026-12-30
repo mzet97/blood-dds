@@ -105,8 +105,8 @@ pub fn Participant.on_datagram(mut p: Participant, move bytes: Vec<u8>, from: bl
                 on_data(mut p, mut pendings, mut raw, src, reader_id, writer_id, writer_sn.to_u64() ?? 0, inline_qos, pl.bytes, from),
             .DataFrag { reader_id, writer_id, writer_sn, fragment_starting_num, fragments_in_submessage, fragment_size, sample_size, inline_qos, payload, .. } =>
                 on_data_frag(mut p, mut pendings, src, reader_id, writer_id, writer_sn.to_u64() ?? 0, fragment_starting_num, fragments_in_submessage, fragment_size, sample_size, inline_qos, payload),
-            .Heartbeat { reader_id, writer_id, first_sn, last_sn, count, .. } =>
-                on_heartbeat(mut p, mut pendings, src, reader_id, writer_id, first_sn.to_u64() ?? 0, last_sn.to_u64() ?? 0, count),
+            .Heartbeat { reader_id, writer_id, first_sn, last_sn, count, is_final, .. } =>
+                on_heartbeat(mut p, mut pendings, src, reader_id, writer_id, first_sn.to_u64() ?? 0, last_sn.to_u64() ?? 0, count, is_final),
             .HeartbeatFrag { reader_id, writer_id, writer_sn, last_fragment_num, count, .. } =>
                 on_heartbeat_frag(mut p, mut pendings, src, reader_id, writer_id, writer_sn.to_u64() ?? 0, last_fragment_num, count),
             .Gap { reader_id, writer_id, gap_start, gap_list, .. } =>
@@ -196,10 +196,15 @@ fn spdp_data(mut p: Participant, sn: u64, kind: u8, payload: [u8], from: blood_r
         last_sn: sn,
     })
     // Our readers for its two SEDP writers, and its built-in readers as the readers of our
-    // SEDP writers: their ACKNACKs are heard.
+    // SEDP writers: their ACKNACKs are heard. A SEDP reader answers a HEARTBEAT at once: a peer
+    // sends a reader it just heard of its endpoint history only after that answer (CycloneDDS),
+    // and discovery has to be over before the first sample. The response delay is the readers'
+    // of user data.
     for s in 0..2 {
         let remote_writer = blood_rtps.Guid { prefix: guid.prefix, entity_id: sedp_writer_entity(s) }
-        p.sedp_readers.push(SedpReader { stream: s, writer: remote_writer, state: blood_rtps.ReliableReader.new(sedp_reader_guid(p, s), remote_writer) })
+        let state = blood_rtps.ReliableReader.new(sedp_reader_guid(p, s), remote_writer)
+        state.set_response_delay(0)
+        p.sedp_readers.push(SedpReader { stream: s, writer: remote_writer, state })
         p.sedp_writers[s].add_reader(blood_rtps.Guid { prefix: guid.prefix, entity_id: sedp_reader_entity(s) })
     }
     // What it announced of its endpoints before we knew it is matched now.

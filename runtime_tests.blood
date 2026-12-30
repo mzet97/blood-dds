@@ -8,7 +8,7 @@ namespace blood_dds
 const DOMAIN: u32 = 37
 
 fn rt_opts(first_index: u32) -> Options {
-    Options { domain: DOMAIN, address: std.sys.Ipv4Addr.LOCALHOST, first_index, lease_s: 20, announce_every_ns: 3000000000, heartbeat_every_ns: 1000000000 }
+    Options { domain: DOMAIN, address: std.sys.Ipv4Addr.LOCALHOST, first_index, lease_s: 20, announce_every_ns: 3000000000, heartbeat_every_ns: 1000000000, response_delay_ns: blood_rtps.HEARTBEAT_RESPONSE_DELAY_NS }
 }
 
 /// A CDR_LE payload holding one `long`: the encapsulation and the value.

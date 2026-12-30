@@ -14,6 +14,7 @@ fn host(last: u8, index: u32) -> blood_dds.Config {
         lease_s: 20,
         announce_every_ns: 3000000000,
         heartbeat_every_ns: 1000000000,
+        response_delay_ns: blood_rtps.HEARTBEAT_RESPONSE_DELAY_NS,
         now_ns: start_ns(),
     }
 }
@@ -208,9 +209,8 @@ fn pump(mut l: Lab) {
     }
 }
 
-/// One heartbeat period later: time advances, every host's timers fire, everything is delivered.
-fn tick(mut l: Lab) {
-    let t = l.net.now_ns + 1000000000
+/// Every host's clock moves to `t`: its timers fire and what they send is queued.
+fn fire(mut l: Lab, t: u64) {
     l.net.advance_to(t)
     send_all(mut l.net, 1, l.a.on_timer(t))
     send_all(mut l.net, 2, l.b.on_timer(t))
@@ -220,6 +220,22 @@ fn tick(mut l: Lab) {
         send_all(mut l.net, k + 3, out)
         k += 1
     }
+}
+
+/// One heartbeat period later: time advances, every host's timers fire, everything is delivered
+/// — and half a second on, the answers the HEARTBEATs called for (R::heartbeatResponseDelay)
+/// go and are answered too.
+fn tick(mut l: Lab) {
+    let t = l.net.now_ns + 1000000000
+    fire(mut l, t)
+    pump(mut l)
+    answers(mut l)
+}
+
+/// R::heartbeatResponseDelay passes: the answers the HEARTBEATs called for go, and everything
+/// they bring about is delivered.
+fn answers(mut l: Lab) {
+    fire(mut l, l.net.now_ns + blood_rtps.HEARTBEAT_RESPONSE_DELAY_NS)
     pump(mut l)
 }
 
@@ -305,8 +321,9 @@ test "a reliable sample lost is repaired after the next HEARTBEAT — the period
     let got = b_take(mut l)
     assert got.len() == 1 && got[0].sn == 1 && is_sample(got[0].payload, 5)
     assert l.net.stats.lost == 1 && l.b.stats.samples_received == 1
-    // A second sample lost the same way is asked for at once: the HEARTBEAT of the next write
-    // tells of both, and the reader delivers them in order.
+    // A second sample lost the same way is asked for at once, whatever the heartbeat's delay:
+    // the sample after it reveals the gap, and the reader asks for it as it comes — the
+    // HEARTBEAT of the next write tells of both — and delivers them in order.
     send_losing(mut l.net, 1, a_write(mut l, 7), 0)
     send_all(mut l.net, 1, a_write(mut l, 8))
     pump(mut l)

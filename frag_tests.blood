@@ -63,6 +63,43 @@ fn count_kind(datagrams: Vec<blood_dds.Datagram>, id: u8) -> u64 fails { blood_r
     n
 }
 
+/// The ACKNACKs and NACK_FRAGs of datagrams that are for a user writer: the answers of a
+/// reader of user data. The SEDP readers answer their heartbeats at once; those are not these.
+fn user_answers(datagrams: Vec<blood_dds.Datagram>) -> u64 fails { blood_rtps.Error } {
+    let stats = blood_rtps.ParseStats.new()
+    let n: u64 = 0
+    for d in datagrams {
+        let m = blood_rtps.decode(d.bytes, mut stats)?
+        for s in m.submessages {
+            match s {
+                .AckNack { writer_id, .. } => {
+                    if !writer_id.is_builtin() {
+                        n += 1
+                    }
+                },
+                .NackFrag { writer_id, .. } => {
+                    if !writer_id.is_builtin() {
+                        n += 1
+                    }
+                },
+                _ => (),
+            }
+        }
+    }
+    n
+}
+
+/// The datagrams carrying an id, in order.
+fn carrying(datagrams: Vec<blood_dds.Datagram>, id: u8) -> Vec<blood_dds.Datagram> fails { blood_rtps.Error } {
+    let out: Vec<blood_dds.Datagram> = Vec.new<blood_dds.Datagram>()
+    for d in datagrams {
+        if kinds(d.bytes)?.contains(id) {
+            out.push(d.clone())
+        }
+    }
+    out
+}
+
 /// A HEARTBEAT in a datagram: its writer, its range, the reader it is for (unknown: every
 /// reader), and where the datagram went.
 @derive(Copy)
@@ -159,15 +196,24 @@ test "the HEARTBEAT after the DATA_FRAGs of a write follows them to the reader's
         }
     }
     // Fragment 2 is lost; B answers; A's repair — the fragment and the HEARTBEAT_FRAG after it —
-    // goes to the data locator too.
+    // goes to the data locator too. B's answer waits for R::heartbeatResponseDelay.
     send_losing(mut l.net, 1, move out, 1)
     while l.net.pending(2) > 0 {
         let r = handle_one(mut l, 2)
         send_all(mut l.net, 2, move r)
     }
+    assert blood_dds.Participant.reply_due(l.b) > l.net.now_ns
+    let later = l.net.now_ns + blood_rtps.HEARTBEAT_RESPONSE_DELAY_NS
+    l.net.advance_to(later)
+    send_all(mut l.net, 2, l.b.on_timer(later))
     let repair = host1_answers(mut l)
     assert count_kind(repair, 0x16)? == 1 && count_kind(repair, 0x13)? == 1
-    for d in repair {
+    // (A's SEDP writers answer B's SEDP readers at the same time; that goes to the metatraffic
+    // locators. The repair — the fragment and its HEARTBEAT_FRAG — goes to the data locator.)
+    for d in carrying(repair, 0x16)? {
+        assert d.to == l.b.default_unicast
+    }
+    for d in carrying(repair, 0x13)? {
         assert d.to == l.b.default_unicast
     }
     send_all(mut l.net, 1, move repair)
@@ -214,9 +260,13 @@ test "a fragment lost is asked for by NACK_FRAG and the repaired sample arrives 
     let out = ok_sends(move l.a.write(l.w, big_sample(2, 5000)))
     // The second datagram — fragment 2 — is lost; the rest and the HEARTBEAT arrive.
     send_losing(mut l.net, 1, out, 1)
-    // B answers the HEARTBEAT with an ACKNACK that asks for nothing and a NACK_FRAG for
-    // fragment 2; A sends it with a HEARTBEAT_FRAG; B completes the sample and confirms.
     pump(mut l)
+    // Nothing is asked for before R::heartbeatResponseDelay. Then B answers the HEARTBEAT with
+    // an ACKNACK that asks for nothing and a NACK_FRAG for fragment 2; A sends it with a
+    // HEARTBEAT_FRAG; B completes the sample and confirms.
+    assert b_take(mut l).len() == 0
+    assert blood_dds.Participant.reply_due(l.b) == l.net.now_ns + blood_rtps.HEARTBEAT_RESPONSE_DELAY_NS
+    answers(mut l)
     let got = b_take(mut l)
     assert got.len() == 1 && got[0].sn == 1 && same_bytes(got[0].payload, big_sample(2, 5000))
     tick(mut l)
@@ -236,16 +286,25 @@ test "a fragment whose repair never comes is given up after the re-assembly time
     assert l.b.endpoints[0].readers[0].state.parts.len() == 1
     assert l.b.endpoints[0].readers[0].state.parts[0].fragments == 4
     // Half a minute passes with both timers firing — A keeps announcing, so B keeps it — and
-    // none of B's answers reaching A: on the thirtieth second B gives the incomplete sample up.
+    // none of B's answers reaching A: they are dropped on the way. On the thirtieth second
+    // after the fragments came B gives the incomplete sample up.
     let t0 = l.net.now_ns
     let s: u64 = 1
-    while s <= 31 {
+    while s <= 33 {
         let t = t0 + s * 1000000000
         l.net.advance_to(t)
         send_all(mut l.net, 1, l.a.on_timer(t))
-        // A takes everything and answers; B takes everything too, but none of its answers
-        // reaches A.
-        send_all(mut l.net, 2, l.b.on_timer(t))
+        // A takes everything and answers; B takes everything too, and its answers — the
+        // ACKNACKs and NACK_FRAGs its timer lets go — never reach A.
+        let from_b = l.b.on_timer(t)
+        let kept: Vec<blood_dds.Datagram> = []
+        for d in from_b {
+            let k = kinds(d.bytes)?
+            if !k.contains(0x06) && !k.contains(0x12) {
+                kept.push(d.clone())
+            }
+        }
+        send_all(mut l.net, 2, kept)
         pump_host(mut l, 1)
         while l.net.pending(2) > 0 {
             handle_one(mut l, 2)
@@ -256,15 +315,52 @@ test "a fragment whose repair never comes is given up after the re-assembly time
     assert l.b.endpoints[0].readers[0].state.frag_stats.expired == 1
     // A's next HEARTBEAT now finds nothing held of sample 1: B asks for it as a whole, and A
     // sends every fragment again.
-    let after = t0 + 32000000000
+    let after = t0 + 34000000000
     l.net.advance_to(after)
     assert blood_dds.Participant.matched(l.a, l.w) == 1 && blood_dds.Participant.matched(l.b, l.r) == 1
     let beats = l.a.on_timer(after)
     send_all(mut l.net, 1, beats)
     pump(mut l)
+    // B's answer goes after the response delay: A resends every fragment.
+    let later = after + blood_rtps.HEARTBEAT_RESPONSE_DELAY_NS
+    l.net.advance_to(later)
+    send_all(mut l.net, 2, l.b.on_timer(later))
+    pump(mut l)
     assert l.b.endpoints[0].readers[0].state.last_sn == 1
     let got = b_take(mut l)
     assert got.len() == 1 && got[0].sn == 1 && same_bytes(got[0].payload, big_sample(3, 5000))
+}
+
+test "a HEARTBEAT that reaches the reader before the last fragments of a sample is answered half a second later, with what is missing then — nothing" {
+    let l = discovered(blood_dds.Qos.reliable())
+    let out = ok_sends(move l.a.write(l.w, big_sample(4, 5000)))
+    assert out.len() == 4
+    // The period's HEARTBEAT, on the metatraffic way, is queued before the datagrams of the
+    // sample: it reaches B first, while every fragment is still on the way.
+    let t = l.net.now_ns + 500000000
+    fire(mut l, t)
+    send_all(mut l.net, 1, [out[0].clone(), out[1].clone(), out[2].clone(), out[3].clone()])
+    while l.net.pending(2) > 0 {
+        let r = handle_one(mut l, 2)
+        // Nothing goes back to the user writer before the delay: its reader's answer is held.
+        // (B's SEDP readers answer the SEDP heartbeats at once; those answers are dropped here.)
+        assert user_answers(r)? == 0
+    }
+    assert b_take(mut l).len() == 1
+    // The HEARTBEAT called for an answer; it is due half a second after it.
+    let due = blood_dds.Participant.reply_due(l.b)
+    assert due == t + blood_rtps.HEARTBEAT_RESPONSE_DELAY_NS
+    // What the reader lacked when the HEARTBEAT came is all there now: the answer is the
+    // confirmation alone — no NACK_FRAG for fragments that were only still on the way, and
+    // so no repair.
+    l.net.advance_to(due)
+    let reply = l.b.on_timer(due)
+    assert reply.len() > 0 && blood_dds.Participant.reply_due(l.b) == 0
+    assert count_kind(reply, 0x12)? == 0
+    send_all(mut l.net, 2, move reply)
+    let repair = host1_answers(mut l)
+    assert count_kind(repair, 0x16)? == 0 && count_kind(repair, 0x13)? == 0
+    assert b_take(mut l).len() == 0 && l.net.stats.lost == 0
 }
 
 test "fragments cut by another writer — another fragment size, several in one submessage — are re-assembled too" {

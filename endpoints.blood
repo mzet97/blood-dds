@@ -165,7 +165,9 @@ fn match_pair(mut p: Participant, i: u64, j: u64) -> Vec<Pending> {
     p.endpoints[i].matches.push(remote)
     if !p.endpoints[i].is_writer {
         let reliable = p.endpoints[i].qos.reliable && p.remote_endpoints[j].data.qos.reliable
-        p.endpoints[i].readers.push(ReaderState { writer: remote, reliable, state: blood_rtps.ReliableReader.new(p.endpoints[i].guid, remote) })
+        let state = blood_rtps.ReliableReader.new(p.endpoints[i].guid, remote)
+        state.set_response_delay(p.config.response_delay_ns)
+        p.endpoints[i].readers.push(ReaderState { writer: remote, reliable, state })
         return out
     }
     let from = p.endpoints[i].writer.last_sn + 1

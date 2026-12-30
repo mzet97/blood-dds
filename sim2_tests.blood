@@ -256,6 +256,47 @@ test "every datagram names its destination in INFO_DST; a datagram naming anothe
         count: 8,
     }, [])?)
     let bytes2 = blood_rtps.encode(again, .LittleEndian)?
+    // A SEDP reader answers at once: the response delay is the readers' of user data alone.
     let reply2 = l.a.on_datagram(bytes2, l.b.metatraffic)
-    assert reply2.len() == 1
+    assert reply2.len() == 1 && count_kind(reply2, 0x06)? == 1
+    assert blood_dds.Participant.reply_due(l.a) == 0
+}
+
+test "the SEDP readers answer a HEARTBEAT at once, whatever the response delay of the readers of user data" {
+    let l = discovered(blood_dds.Qos.reliable())
+    assert l.a.config.response_delay_ns == blood_rtps.HEARTBEAT_RESPONSE_DELAY_NS
+    // Both SEDP writers of B tell A's readers of their history: each reader answers in the same
+    // step. A peer sends a reader it just heard of its endpoint history only after that answer
+    // (CycloneDDS), and discovery has to be over before the first sample: half a second here
+    // cost the reader of the samples written in the meantime.
+    let beat = blood_rtps.Message.new(blood_rtps.MessageHeader { version: blood_rtps.PROTOCOL_VERSION, vendor_id: blood_rtps.VENDORID_UNKNOWN, guid_prefix: l.b.config.prefix })
+    let pubs = blood_rtps.Action.Heartbeat {
+        writer: blood_rtps.Guid { prefix: l.b.config.prefix, entity_id: blood_rtps.ENTITYID_SEDP_BUILTIN_PUBLICATIONS_WRITER },
+        reader: .Some(blood_rtps.Guid { prefix: l.a.config.prefix, entity_id: blood_rtps.ENTITYID_SEDP_BUILTIN_PUBLICATIONS_READER }),
+        first_sn: 1,
+        last_sn: 1,
+        count: 100,
+    }
+    beat.push(blood_rtps.action_submessage(pubs, [])?)
+    let subs = blood_rtps.Action.Heartbeat {
+        writer: blood_rtps.Guid { prefix: l.b.config.prefix, entity_id: blood_rtps.ENTITYID_SEDP_BUILTIN_SUBSCRIPTIONS_WRITER },
+        reader: .Some(blood_rtps.Guid { prefix: l.a.config.prefix, entity_id: blood_rtps.ENTITYID_SEDP_BUILTIN_SUBSCRIPTIONS_READER }),
+        first_sn: 1,
+        last_sn: 1,
+        count: 100,
+    }
+    beat.push(blood_rtps.action_submessage(subs, [])?)
+    let reply = l.a.on_datagram(blood_rtps.encode(beat, .LittleEndian)?, l.b.metatraffic)
+    let acks: u64 = 0
+    for d in reply {
+        for k in kinds(d.bytes)? {
+            if k == 0x06 {
+                acks += 1
+            }
+        }
+    }
+    assert reply.len() >= 1 && acks == 2
+    assert blood_dds.Participant.reply_due(l.a) == 0
+    let later = l.a.on_timer(l.a.now_ns + blood_rtps.HEARTBEAT_RESPONSE_DELAY_NS)
+    assert count_kind(later, 0x06)? == 0
 }
