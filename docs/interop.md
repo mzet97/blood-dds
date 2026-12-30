@@ -47,3 +47,28 @@ byte. If the pinned commit cannot be fetched, the run uses `81144c48` and says s
 | F | Blood ↔ restarted peer | — | NOT RUN | — |
 
 Discovery mode observed (multicast vs unicast peers): NOT RUN.
+
+## Constraints established before the first run (M1)
+
+These are platform facts, each measured and recorded in `docs/environment.md`; they shape how
+the matrix will be run.
+
+- **Same host, same domain: no shared multicast port.** `bind_udp` in Blood 0.0.26 sets no
+  `SO_REUSEADDR`, and a second bind on a port CycloneDDS already holds fails `EADDRINUSE`
+  (code 98) — the SPDP multicast port `7410 + 250·D` (16650 for `D = 37`) cannot be shared.
+  For cases C and D on one host, at least one side must discover through **unicast peers**
+  (CycloneDDS: `<Discovery><Peers><Peer address="localhost"/></Peers></Discovery>` plus
+  `<General><Interfaces><address>127.0.0.1</address>`, with participant ids giving distinct
+  unicast ports), or the two sides must run in separate network namespaces. Multicast between
+  the two is only possible on two machines (M6).
+- **Datagram ceiling of 1472 octets** on any MTU-1500 path, the loopback included; a larger
+  UDP datagram is dropped silently. The matrix uses samples of a few dozen octets; anything
+  larger needs RTPS fragmentation (M3).
+- **No global arrival order** between two sockets; the subscriber checks sequence numbers per
+  writer and the set of samples, never the interleaving.
+- **Vendor id `VENDORID_UNKNOWN {0,0}`** and protocol version 2.3 on the wire until the OMG
+  assigns a vendor id (owner action). Whether CycloneDDS accepts vendor 0 in SPDP/SEDP data is
+  itself an observation of case B; if it refuses, the case is recorded as BLOCKED on that
+  condition, not worked around.
+- The Blood side cannot `exit` from a library and does not spawn processes; `tshark` (case D)
+  is started by the test harness around the Blood programs, never by them.

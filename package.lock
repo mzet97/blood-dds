@@ -5,24 +5,25 @@ Lock {
       url: "file:///mnt/d/TI/git/blood-cdr"
       version: "0.1.0"
       ref: "refs/heads/main"
-      commit: "94e61075504306ab208ccd109e6f75c88057fbbb"
-      hash: "blake3:531d1efe94e83939f51c34c77a17dac8141230837271805878a1ce2764a64516"
+      commit: "cfa10573c63412bd0585342ae9963b0c96db1b1f"
+      hash: "blake3:784ef6b6162829a1de83ddf56561ed6badc38ee210308accc37c4efcd261202d"
     }
     LockedDep {
       name: "blood_rtps"
       url: "file:///mnt/d/TI/git/blood-rtps"
       version: "0.1.0"
       ref: "refs/heads/main"
-      commit: "c92802a3cfcdab747483178eb154e68a04289268"
-      hash: "blake3:58429b189309881379bbf5ec15b5594550f173c0c0e78bc3219ff3d5bd4e120a"
+      commit: "8b5f8805d882c412dd99f7112b880f1d5bf2029e"
+      hash: "blake3:315469e16fa181dfd52759791a203e7b286b8a055dd3b09bcfbd1f51af028a3b"
     }
     LockedDep {
       name: "blood_udp"
       url: "file:///mnt/d/TI/git/blood-udp"
       version: "0.1.0"
       ref: "refs/heads/main"
-      commit: "080a2fd84d87b2e71df8c628088d571bb3aadba9"
-      hash: "blake3:7ab6f6fec2cfe6c9c7053c036e51bbfd9023a2da2ab7c8d2ede8192d7a0865b4"
+      commit: "f2a3fb20e39347542abc768e8001483f408bea1a"
+      hash: "blake3:86dd8b93cba81db3dc2256b72c5b85705e2496d35ee2076651e52a3bb8abf504"
+      caps: [.Clock, .Net]
     }
   ]
 }

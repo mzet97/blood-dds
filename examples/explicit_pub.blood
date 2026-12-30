@@ -1,0 +1,148 @@
+namespace blood_dds_examples.explicit_pub
+
+// "RTPS with explicit destinations" (M1): no discovery. This writer is told where the reader
+// listens (BLOOD_DDS_HOST, BLOOD_DDS_PORT) and sends DATA datagrams straight to it, for two
+// types under two writer entities. Subscriber first: explicit_sub must be bound already.
+//
+//   BLOOD_DDS_HOST   destination IPv4 address (default 127.0.0.1)
+//   BLOOD_DDS_PORT   destination UDP port  (default 17411)
+//   BLOOD_DDS_COUNT  samples of each type  (default 5)
+//
+// Exit status: 0 when everything was sent, 1 when a datagram could not be built or a socket
+// call failed, 2 on bad configuration.
+
+const DEFAULT_HOST: str = "127.0.0.1"
+const DEFAULT_PORT: str = "17411"
+const DEFAULT_COUNT: str = "5"
+
+fn env_or(name: str, fallback: str) -> str needs { std.sys.Env } {
+    match std.sys.Env.var(name) {
+        .Some(v) => v,
+        .None => fallback,
+    }
+}
+
+fn say(line: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("$line\n")?
+}
+
+fn complain(line: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("explicit_pub: $line")
+}
+
+/// A non-negative number from the environment, or None when it is not one.
+fn env_number(name: str, fallback: str) -> Option<u64> needs { std.sys.Env } {
+    try {
+        Option.Some(std.num.parse_u64(env_or(name, fallback))?)
+    } catch {
+        std.Malformed { .. } | std.Overflow { .. } => Option.None,
+    }
+}
+
+fn env_ipv4(name: str, fallback: str) -> Option<std.sys.Ipv4Addr> needs { std.sys.Env } {
+    let parsed: Result<std.sys.Ipv4Addr, std.Malformed> = try std.sys.Ipv4Addr.parse(env_or(name, fallback))
+    parsed.ok()
+}
+
+/// Where to send and how much.
+@derive(Copy)
+struct Config {
+    ip: std.sys.Ipv4Addr
+    port: u64
+    count: u64
+}
+
+/// Reads the environment; the error says which variable is wrong.
+fn config() -> Result<Config, str> needs { std.sys.Env } {
+    let ip = match env_ipv4("BLOOD_DDS_HOST", DEFAULT_HOST) {
+        .Some(ip) => ip,
+        .None => return .Err("BLOOD_DDS_HOST is not an IPv4 address"),
+    }
+    let port = match env_number("BLOOD_DDS_PORT", DEFAULT_PORT) {
+        .Some(p) => p,
+        .None => return .Err("BLOOD_DDS_PORT is not a number"),
+    }
+    if port == 0 || port > 65535 {
+        return .Err("BLOOD_DDS_PORT must be between 1 and 65535")
+    }
+    let count = match env_number("BLOOD_DDS_COUNT", DEFAULT_COUNT) {
+        .Some(c) => c,
+        .None => return .Err("BLOOD_DDS_COUNT is not a number"),
+    }
+    .Ok(Config { ip, port, count })
+}
+
+/// One DATA datagram, or the reason it could not be built.
+fn datagram(prefix: blood_rtps.GuidPrefix, writer: blood_rtps.EntityId, sn: u64, payload: Result<Vec<u8>, blood_cdr.Error>) -> Result<Vec<u8>, str> {
+    let bytes = match payload {
+        .Err(e) => return .Err("$e"),
+        .Ok(bytes) => bytes,
+    }
+    match blood_dds.data_datagram(prefix, writer, sn, bytes, .LittleEndian) {
+        .Ok(d) => .Ok(d),
+        .Err(e) => .Err("$e"),
+    }
+}
+
+/// Sends one datagram; false when it could not be built (reported on stderr).
+fn send(tx: std.os.Fd, dest: std.sys.SocketAddr, d: Result<Vec<u8>, str>) -> bool needs { std.sys.Net, std.sys.Stdio } fails { std.sys.IoError } {
+    let bytes = match d {
+        .Err(reason) => {
+            complain("cannot build datagram: $reason")
+            return false
+        },
+        .Ok(bytes) => bytes,
+    }
+    let _ = std.sys.Net.send_to(tx, dest, bytes)?
+    true
+}
+
+fn run() -> u8 needs { std.sys.Net, std.sys.Clock, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    let cfg = match config() {
+        .Ok(c) => c,
+        .Err(msg) => {
+            complain(msg)
+            return 2u8
+        },
+    }
+    let tx = std.sys.bind_udp(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, 0))?
+    defer std.sys.Net.close_quiet(move tx)
+    let dest = std.sys.SocketAddr.v4(cfg.ip, cfg.port.to_u16())
+    // vendor 0x0000 (no VendorId assigned yet), then ten octets of salt
+    let prefix = blood_rtps.GuidPrefix.of([0, 0, 0xb1, 0, 0, 0, 0, 0, 0, 0, 0, 1])
+    let o = cfg.ip.octets()
+    say("explicit_pub: sending to ${blood_rtps.Locator.text(blood_rtps.Locator.udp4(o[0], o[1], o[2], o[3], cfg.port.to_u32()))}")?
+    let sent: u64 = 0
+    let i: u64 = 0
+    while i < cfg.count {
+        let sample: Result<Vec<u8>, blood_cdr.Error> = try blood_dds_examples.types.encode_test(.LittleEndian, i.to_i32(), (i * 10).to_i32(), "hello")
+        if !send(tx, dest, datagram(prefix, blood_dds_examples.types.TEST_WRITER, i + 1, sample))? {
+            return 1u8
+        }
+        sent += 1
+        if !send(tx, dest, datagram(prefix, blood_dds_examples.types.SENSOR_WRITER, i + 1, .Ok(blood_dds_examples.types.encode_sensor(.LittleEndian, 7, (20000 + i).to_i32()))))? {
+            return 1u8
+        }
+        sent += 1
+        // give the reader a moment between rounds; best effort has no flow control
+        std.sys.Clock.sleep(std.time.millis(20))
+        i += 1
+    }
+    // the marker that ends the subscriber (§ 7.1): id -1
+    let marker: Result<Vec<u8>, blood_cdr.Error> = try blood_dds_examples.types.encode_test(.LittleEndian, -1, -1, "done")
+    if !send(tx, dest, datagram(prefix, blood_dds_examples.types.TEST_WRITER, cfg.count + 1, marker))? {
+        return 1u8
+    }
+    sent += 1
+    say("explicit_pub: $sent datagrams sent (${cfg.count} test samples, ${cfg.count} sensor readings, 1 marker)")?
+    0u8
+}
+
+pub fn main() -> u8 needs { std.sys.Net, std.sys.Clock, std.sys.Stdio, std.sys.Env } {
+    try { run()? } catch {
+        e => {
+            std.sys.Stdio.eprintln("explicit_pub: $e")
+            1u8
+        },
+    }
+}

@@ -1,0 +1,135 @@
+# M1 independence audit — generated 2026-12-30T00:57:19Z
+## blood-cdr — commit cfa1057 — 6 .blood files
+$ grep -rn -i -E "extern service|\bffi\b|allow_ffi|allow_callbacks|std\.os\.Libc|std\.sys\.Process|@export|abi\.C|std\.Unsafe|\.spawn|Command" --include='*.blood' (excluding .blood/ build dir)
+[grep exit 1 — 1 means no match]
+$ manifests
+--- package.blood
+Package {
+    name: "blood_cdr"
+    version: "0.1.0"
+}
+--- workspace.blood
+Workspace {
+    members: [".", "examples"]
+    toolchain: "0.0.26"
+}
+--- examples/package.blood
+Package {
+    name: "blood_cdr_examples"
+    version: "0.1.0"
+    entry: "blood_cdr_examples.main"
+    deps: [
+        Dep { name: "blood_cdr", source: .Path { path: ".." } }
+    ]
+}
+## blood-udp — commit f2a3fb2 — 15 .blood files
+$ grep -rn -i -E "extern service|\bffi\b|allow_ffi|allow_callbacks|std\.os\.Libc|std\.sys\.Process|@export|abi\.C|std\.Unsafe|\.spawn|Command" --include='*.blood' (excluding .blood/ build dir)
+[grep exit 1 — 1 means no match]
+$ manifests
+--- package.blood
+Package {
+    name: "blood_udp"
+    version: "0.1.0"
+}
+--- workspace.blood
+Workspace {
+    members: [".", "examples"]
+    toolchain: "0.0.26"
+}
+--- examples/package.blood
+Package {
+    name: "blood_udp_examples"
+    version: "0.1.0"
+    entry: "blood_udp_examples.main"
+    deps: [
+        Dep { name: "blood_udp", source: .Path { path: ".." } }
+    ]
+}
+## blood-rtps — commit 8b5f880 — 11 .blood files
+$ grep -rn -i -E "extern service|\bffi\b|allow_ffi|allow_callbacks|std\.os\.Libc|std\.sys\.Process|@export|abi\.C|std\.Unsafe|\.spawn|Command" --include='*.blood' (excluding .blood/ build dir)
+[grep exit 1 — 1 means no match]
+$ manifests
+--- package.blood
+Package {
+    name: "blood_rtps"
+    version: "0.1.0"
+}
+--- workspace.blood
+Workspace {
+    members: [".", "examples"]
+    toolchain: "0.0.26"
+}
+--- examples/package.blood
+Package {
+    name: "blood_rtps_examples"
+    version: "0.1.0"
+    entry: "blood_rtps_examples.main"
+    deps: [
+        Dep { name: "blood_rtps", source: .Path { path: ".." } }
+    ]
+}
+## blood-idl — commit ef8de6e — 5 .blood files
+$ grep -rn -i -E "extern service|\bffi\b|allow_ffi|allow_callbacks|std\.os\.Libc|std\.sys\.Process|@export|abi\.C|std\.Unsafe|\.spawn|Command" --include='*.blood' (excluding .blood/ build dir)
+[grep exit 1 — 1 means no match]
+$ manifests
+--- package.blood
+Package {
+    name: "blood_idl"
+    version: "0.1.0"
+}
+--- workspace.blood
+Workspace {
+    members: [".", "examples"]
+    toolchain: "0.0.26"
+}
+--- examples/package.blood
+Package {
+    name: "blood_idl_examples"
+    version: "0.1.0"
+    entry: "blood_idl_examples.main"
+    deps: [
+        Dep { name: "blood_idl", source: .Path { path: ".." } }
+    ]
+}
+## BloodDDS — commit 9c6d4bd — 8 .blood files
+$ grep -rn -i -E "extern service|\bffi\b|allow_ffi|allow_callbacks|std\.os\.Libc|std\.sys\.Process|@export|abi\.C|std\.Unsafe|\.spawn|Command" --include='*.blood' (excluding .blood/ build dir)
+[grep exit 1 — 1 means no match]
+$ manifests
+--- package.blood
+Package {
+    name: "blood_dds"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "blood_cdr", source: .Git { url: "file:///mnt/d/TI/git/blood-cdr", branch: "main" } }
+        Dep { name: "blood_rtps", source: .Git { url: "file:///mnt/d/TI/git/blood-rtps", branch: "main" } }
+        Dep { name: "blood_udp", source: .Git { url: "file:///mnt/d/TI/git/blood-udp", branch: "main" }, caps: [.Net, .Clock] }
+    ]
+}
+--- workspace.blood
+Workspace {
+    members: [".", "examples"]
+    toolchain: "0.0.26"
+}
+--- examples/package.blood
+Package {
+    name: "blood_dds_examples"
+    version: "0.1.0"
+    entry: "blood_dds_examples.explicit_sub.main"
+    deps: [
+        Dep { name: "blood_dds", source: .Path { path: ".." }, caps: [.Net, .Clock] }
+        Dep { name: "blood_cdr", source: .Git { url: "file:///mnt/d/TI/git/blood-cdr", branch: "main" } }
+        Dep { name: "blood_rtps", source: .Git { url: "file:///mnt/d/TI/git/blood-rtps", branch: "main" } }
+        Dep { name: "blood_udp", source: .Git { url: "file:///mnt/d/TI/git/blood-udp", branch: "main" }, caps: [.Net, .Clock] }
+    ]
+}
+
+## total .blood files audited: 45
+## dependency graph (package.lock pins)
+--- BloodDDS/package.lock
+      name: "blood_cdr"
+      commit: "cfa10573c63412bd0585342ae9963b0c96db1b1f"
+      name: "blood_rtps"
+      commit: "8b5f8805d882c412dd99f7112b880f1d5bf2029e"
+      name: "blood_udp"
+      commit: "f2a3fb20e39347542abc768e8001483f408bea1a"
+      caps: [.Clock, .Net]

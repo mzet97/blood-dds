@@ -18,12 +18,63 @@ blood_dds  ──►  blood_cdr   (XCDR serialization)
   Consumers add `blood pkg add github:mzet97/<repo>@vX.Y.Z --name <package>`.
 - During development the dependencies are `.Git { url: "file:///mnt/d/TI/git/<repo>", branch: "main" }`
   sources pinned by `package.lock`; `blood pkg update <name>` moves a pin after a library commit.
-- No library needs host capabilities of its own: `caps` is omitted everywhere (allowed = all)
-  and each program entry declares what it `provide`s. Test types (`InteropTestMessage`, the
-  second example type) live only in `blood_dds/examples`.
+  The three libraries are published: `github.com/mzet97/blood-cdr`, `blood-rtps` and
+  `blood-udp`, tag `v0.1.0` (`docs/evidence/m1-publish.log`); `blood_dds` itself is tagged at
+  M2.
+- **Capabilities.** No library declares `caps` of its own (a library may use all of std), but
+  `blood_udp` uses host services (`std.sys.Net`, `std.sys.Poll`, `std.sys.Clock`), so every
+  consumer — including `blood_dds` — grants them explicitly:
+  `Dep { name: "blood_udp", source: …, caps: [.Net, .Clock] }`, followed by `blood pkg lock`,
+  which records the grant. Nothing is granted beyond these two; there is no `grants`, `ffi`
+  or `allow_callbacks` anywhere. Test types (`InteropTestMessage`, the second example type)
+  live only in `blood_dds/examples`.
 - Package rules that constrain the layout (observed with Blood 0.0.26): `toolchain` is a
   root-only field; a `.Path` dependency must be a workspace member; only `main` may carry
   `needs` as a binary entry; a fetched package must not ship programs in the library package.
+
+## State at M1 (what runs)
+
+| Package | Provides | Tests |
+|---|---|---|
+| `blood_cdr` 0.1.0 | XCDR1 `Writer`/`Reader`: encapsulation LE `00 01 00 00`/BE `00 00 00 00`, alignment, primitives, bounded strings, sequences; every length validated before it is read | 17 (vectors § 5.1 LE and BE, truncation sweep, seeded round trip) |
+| `blood_rtps` 0.1.0 | Wire types (`Guid`, `EntityId`, `Locator`, `SequenceNumber(Set)`, `Time`, `VendorId`), the RTPS header, every submessage kind of the protocol (DATA, HEARTBEAT, ACKNACK, GAP, INFO_SRC/DST/TS/REPLY, PAD, and the frag kinds as octets), parameter lists, default ports; `decode`/`encode` | 24 (vector § 5.2, truncation sweep 0..63, both byte orders, seeded mutation) |
+| `blood_udp` 0.1.0 | `recv_one` (classified receive), `recv_all` (drain with offsets), `Reactor` (sockets and timers on one `Poll`) | 6, all on real loopback sockets |
+| `blood_dds` (untagged) | `incoming(datagram, stats) -> Result<Vec<Incoming>, Error>` and `data_datagram(...) -> Result<Vec<u8>, Error>`; examples `explicit_pub`/`explicit_sub` with two types | 8 (6 core, 2 example types) |
+
+What does not exist yet: discovery, reliability, a typed API, QoS, fragmentation.
+
+## Decisions in force from M1
+
+- **Public functions return `Result<T, Error>` instead of raising.** A consumer that calls a
+  raising function with an enum error cannot print the error without listing every variant
+  (Blood 0.0.26: a last `catch` arm over several error types may only re-raise, and an error
+  enum cannot be matched as `Error { .. }`); with a `Result` it writes `match r { .Err(e) => … }`
+  and prints `e`. `blood_rtps.decode`/`encode` still raise (0.1.0 is published); consumers
+  write `try decode(…)` to get the `Result`. New public functions follow the `Result` form.
+- **A sample owns its payload.** `Incoming.payload` is a `Vec<u8>` (encapsulation header
+  included) rather than a view into the datagram. The reason is a rule of the language, not a
+  preference: a view obtained from an element of a `Vec` of non-`Copy` values cannot be
+  returned (`BorrowedReturn`/`LenderKilled`, `docs/environment.md`), and the compiler's own
+  remedy is `.to_vec()`. It is also what the reader queue of M2 needs: a sample must outlive
+  the receive buffer.
+- **The decoder never reads past a submessage and never loops.** Each submessage is decoded
+  within its announced length; unknown ignorable submessages and parameters are kept and
+  counted in `ParseStats`, unknown must-understand parameters fail the datagram, and a
+  truncated datagram delivers nothing. `incoming` returns only DATA submessages that carry a
+  data value (`D` flag set, not a key payload).
+- **Order is checked per writer, never globally.** UDP on this host keeps the order within one
+  sending socket and not between two sockets (`docs/environment.md`); sequence numbers per
+  writer are the only ordering the protocol promises, so `explicit_sub` follows each writer's
+  sequence and reports a repeat or a gap for that writer.
+- **Programs report configuration as data.** Examples read the environment into a
+  `config() -> Result<Config, str>` whose error names the variable, and return the exit status
+  from the arm (`std.sys.Process.exit` is not used anywhere; the audit forbids `std.sys.Process`).
+  Exit status of the examples: 0 success, 1 runtime failure (timeout, rejected sample, bind
+  refused — with the kernel's reason on stderr), 2 bad configuration.
+- **Wire identity.** Protocol version announced is 2.3 and the vendor id is
+  `VENDORID_UNKNOWN {0,0}`; a vendor id in the OMG range is an owner action (request pending)
+  and will replace the constant without touching the encoder. `octetsToInlineQos` is written
+  as 16 (what implementations write) and 16 or 20 are accepted.
 
 ## Layering: pure transitions, effectful adapter
 
@@ -67,11 +118,12 @@ blood_dds  ──►  blood_cdr   (XCDR serialization)
 
 ## Platform boundary
 
-Only official `std` services are used: `std.bytes`, `std.sys.Net`, `std.sys.Poll`,
-`std.sys.TimerHeap`, `std.sys.Clock`, `std.sys.Stdio`, `std.sys.Env`, `std.crypto.md5` (key
-hashes, M4), `std.sim` (virtual time in tests). The compiler, linker and runtime are the
-official Blood 0.0.26 release. No `extern service`, no `ffi`, no `std.os.Libc`, no subprocess.
-The audit procedure is described in `docs/conformance.md` (AUDIT rows).
+Only official `std` services are used: `std.bytes`, `std.text`, `std.num`, `std.sys.Net`,
+`std.sys.Poll`, `std.sys.TimerHeap`, `std.sys.Clock`, `std.sys.Stdio`, `std.sys.Env`,
+`std.crypto.md5` (key hashes, M4), `std.sim` (virtual time in tests). Not used anywhere:
+`std.sys.Process` (no subprocess, no `exit`), `std.os.Libc`, `extern service`, `ffi`. The
+compiler, linker and runtime are the official Blood 0.0.26 release. The audit procedure is
+described in `docs/conformance.md` (AUDIT rows) and reproduced by `docs/evidence/run-m1.sh audit`.
 
 ## Conventions in force
 
@@ -79,5 +131,8 @@ The audit procedure is described in `docs/conformance.md` (AUDIT rows).
   a kind octet (the 64-byte test vector carries writer kind `0x03`, user writer without key).
 - Payload endianness is independent from submessage endianness; the encapsulation identifier
   selects the payload decoder.
+- A datagram larger than the MTU-1500 path (1472 octets of UDP payload) does not cross the
+  loopback and would not cross a real network either; until fragmentation exists (M3) every
+  datagram the examples send stays far below it.
 - Public names, code, examples and this documentation are English; status reports to the
   owner are in Brazilian Portuguese.

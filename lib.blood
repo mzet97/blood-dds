@@ -1,18 +1,70 @@
 namespace blood_dds
 
-/// One line from each dependency: proves the package graph resolves end to end.
-pub fn greet() -> str {
-    let s = blood_cdr.greet()
-    s.push(blood_rtps.greet())
-    s.push(blood_udp.greet())
-    s.push("hello from blood_dds\n")
-    s
+// BloodDDS, M1: RTPS user data between endpoints that know each other's address. No
+// discovery and no reliability yet: a writer puts DATA on a socket, a reader decodes what
+// arrives. Everything above the bytes (types, samples) lives in the examples until the typed
+// API lands; the core never recognizes a test type.
+
+/// One DATA submessage that carried a data value: who wrote it, in what order, and the
+/// serialized payload with its encapsulation header (§ 10.2). The payload is a copy: it
+/// stays valid after the receive buffer is reused, and Blood 0.0.26 refuses to hand out a
+/// view into an element of a `Vec` of non-`Copy` submessages (BIR `BorrowedReturn`).
+pub struct Incoming {
+    pub writer: blood_rtps.Guid
+    pub writer_sn: blood_rtps.SequenceNumber
+    pub payload: Vec<u8>
 }
 
-test "greets through every dependency" {
-    let text = greet()
-    assert text.contains("hello from blood_cdr")
-    assert text.contains("hello from blood_rtps")
-    assert text.contains("hello from blood_udp")
-    assert text.contains("hello from blood_dds")
+/// Decodes one datagram and returns every DATA submessage that carries a data value, in
+/// order. Key payloads, unknown and invalid submessages are not samples; `stats` tells what
+/// else the datagram held. A malformed datagram fails.
+pub fn incoming(datagram: [u8], mut stats: blood_rtps.ParseStats) -> Result<Vec<Incoming>, blood_rtps.Error> {
+    try {
+        let m = blood_rtps.decode(datagram, mut stats)?
+        let out: Vec<Incoming> = Vec.new<Incoming>()
+        for sub in m.submessages {
+            match sub {
+                .Data { writer_id, writer_sn, payload, payload_is_key, .. } => {
+                    if !payload_is_key {
+                        match payload {
+                            .Some(pl) => out.push(Incoming {
+                                writer: blood_rtps.Guid { prefix: m.header.guid_prefix, entity_id: writer_id },
+                                writer_sn,
+                                payload: pl.bytes.to_vec(),
+                            }),
+                            .None => (),
+                        }
+                    }
+                },
+                _ => (),
+            }
+        }
+        out
+    }
+}
+
+/// Builds one RTPS message holding a single DATA for all readers: `payload` (encapsulation
+/// header included) written by `writer` with sequence number `sn`, in byte order `rep`.
+pub fn data_datagram(prefix: blood_rtps.GuidPrefix, writer: blood_rtps.EntityId, sn: u64, payload: [u8], rep: blood_rtps.Endianness) -> Result<Vec<u8>, blood_rtps.Error> {
+    try {
+        blood_rtps.encode(datagram_message(prefix, writer, sn, payload), rep)?
+    }
+}
+
+/// The message behind `data_datagram`, before encoding.
+pub fn datagram_message(prefix: blood_rtps.GuidPrefix, writer: blood_rtps.EntityId, sn: u64, payload: [u8]) -> blood_rtps.Message {
+    let m = blood_rtps.Message.new(blood_rtps.MessageHeader {
+        version: blood_rtps.PROTOCOL_VERSION,
+        vendor_id: blood_rtps.VENDORID_UNKNOWN,
+        guid_prefix: prefix,
+    })
+    m.push(blood_rtps.Submessage.Data {
+        reader_id: blood_rtps.ENTITYID_UNKNOWN,
+        writer_id: writer,
+        writer_sn: blood_rtps.SequenceNumber.from_u64(sn),
+        inline_qos: [],
+        payload: blood_rtps.SerializedPayload.new(payload),
+        payload_is_key: false,
+    })
+    m
 }

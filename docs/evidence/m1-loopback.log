@@ -1,0 +1,99 @@
+# M1 explicit-locator exchange — generated 2026-12-30T00:40:14Z
+$ blood build blood_dds_examples.explicit_sub.main -o /home/zet/blooddds-lab/bin/explicit_sub --release
+ok: built blood_dds_examples.explicit_sub.main -> /home/zet/blooddds-lab/bin/explicit_sub
+[exit 0]
+$ blood build blood_dds_examples.explicit_pub.main -o /home/zet/blooddds-lab/bin/explicit_pub --release
+ok: built blood_dds_examples.explicit_pub.main -> /home/zet/blooddds-lab/bin/explicit_pub
+[exit 0]
+
+## readelf -d (NEEDED entries only)
+explicit_sub: (NEEDED)             Shared library: [libc.so.6] 
+explicit_sub rpath/runpath: 0
+explicit_pub: (NEEDED)             Shared library: [libc.so.6] 
+explicit_pub rpath/runpath: 0
+
+## positive run 1 (fresh processes, port 17421)
+publisher exit=0 subscriber exit=0
+--- publisher stdout
+explicit_pub: sending to udp/127.0.0.1:17421
+explicit_pub: 11 datagrams sent (5 test samples, 5 sensor readings, 1 marker)
+--- publisher stderr
+--- subscriber stdout
+explicit_sub: listening on 127.0.0.1:17421
+#1 test sn=1 id=0 value=0 text=hello
+#1 sensor sn=1 sensor=7 centi_celsius=20000
+#2 test sn=2 id=1 value=10 text=hello
+#2 sensor sn=2 sensor=7 centi_celsius=20001
+#3 test sn=3 id=2 value=20 text=hello
+#3 sensor sn=3 sensor=7 centi_celsius=20002
+#4 test sn=4 id=3 value=30 text=hello
+#4 sensor sn=4 sensor=7 centi_celsius=20003
+#5 test sn=5 id=4 value=40 text=hello
+#5 sensor sn=5 sensor=7 centi_celsius=20004
+#6 test sn=6 id=-1 value=-1 text=done
+explicit_sub: marker received: 6 test samples, 5 sensor readings, 11 datagrams
+--- subscriber stderr
+
+## positive run 2 (fresh processes, port 17422)
+publisher exit=0 subscriber exit=0
+--- publisher stdout
+explicit_pub: sending to udp/127.0.0.1:17422
+explicit_pub: 11 datagrams sent (5 test samples, 5 sensor readings, 1 marker)
+--- publisher stderr
+--- subscriber stdout
+explicit_sub: listening on 127.0.0.1:17422
+#1 test sn=1 id=0 value=0 text=hello
+#1 sensor sn=1 sensor=7 centi_celsius=20000
+#2 test sn=2 id=1 value=10 text=hello
+#2 sensor sn=2 sensor=7 centi_celsius=20001
+#3 test sn=3 id=2 value=20 text=hello
+#3 sensor sn=3 sensor=7 centi_celsius=20002
+#4 test sn=4 id=3 value=30 text=hello
+#4 sensor sn=4 sensor=7 centi_celsius=20003
+#5 test sn=5 id=4 value=40 text=hello
+#5 sensor sn=5 sensor=7 centi_celsius=20004
+#6 test sn=6 id=-1 value=-1 text=done
+explicit_sub: marker received: 6 test samples, 5 sensor readings, 11 datagrams
+--- subscriber stderr
+
+## positive run 3 (fresh processes, port 17423)
+publisher exit=0 subscriber exit=0
+--- publisher stdout
+explicit_pub: sending to udp/127.0.0.1:17423
+explicit_pub: 11 datagrams sent (5 test samples, 5 sensor readings, 1 marker)
+--- publisher stderr
+--- subscriber stdout
+explicit_sub: listening on 127.0.0.1:17423
+#1 test sn=1 id=0 value=0 text=hello
+#1 sensor sn=1 sensor=7 centi_celsius=20000
+#2 test sn=2 id=1 value=10 text=hello
+#2 sensor sn=2 sensor=7 centi_celsius=20001
+#3 test sn=3 id=2 value=20 text=hello
+#3 sensor sn=3 sensor=7 centi_celsius=20002
+#4 test sn=4 id=3 value=30 text=hello
+#4 sensor sn=4 sensor=7 centi_celsius=20003
+#5 test sn=5 id=4 value=40 text=hello
+#5 sensor sn=5 sensor=7 centi_celsius=20004
+#6 test sn=6 id=-1 value=-1 text=done
+explicit_sub: marker received: 6 test samples, 5 sensor readings, 11 datagrams
+--- subscriber stderr
+
+## negative paths
+$ BLOOD_DDS_PORT=17431 BLOOD_DDS_TIMEOUT_MS=400 explicit_sub   (no publisher)
+explicit_sub: listening on 127.0.0.1:17431
+exit 1
+$ BLOOD_DDS_PORT=abc explicit_pub
+exit 2
+$ BLOOD_DDS_HOST=999.1.1.1 explicit_sub
+exit 2
+$ BLOOD_DDS_PORT=70000 explicit_pub
+exit 2
+$ second subscriber on a bound address
+exit 1 (second)
+first subscriber exit 1
+$ BLOOD_DDS_COUNT=0 (marker only)
+publisher exit 0
+subscriber exit 0
+explicit_sub: listening on 127.0.0.1:17433
+#1 test sn=1 id=-1 value=-1 text=done
+explicit_sub: marker received: 1 test samples, 0 sensor readings, 1 datagrams

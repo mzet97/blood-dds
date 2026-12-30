@@ -1,8 +1,11 @@
 Package {
     name: "blood_dds_examples"
     version: "0.1.0"
-    entry: "blood_dds_examples.main"
+    entry: "blood_dds_examples.explicit_sub.main"
     deps: [
-        Dep { name: "blood_dds", source: .Path { path: ".." } }
+        Dep { name: "blood_dds", source: .Path { path: ".." }, caps: [.Net, .Clock] }
+        Dep { name: "blood_cdr", source: .Git { url: "file:///mnt/d/TI/git/blood-cdr", branch: "main" } }
+        Dep { name: "blood_rtps", source: .Git { url: "file:///mnt/d/TI/git/blood-rtps", branch: "main" } }
+        Dep { name: "blood_udp", source: .Git { url: "file:///mnt/d/TI/git/blood-udp", branch: "main" }, caps: [.Net, .Clock] }
     ]
 }

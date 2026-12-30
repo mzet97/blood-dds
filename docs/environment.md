@@ -64,6 +64,19 @@ version already on `PATH`, no download happens (`BLOOD_TOOLCHAIN_AUTO=1` only si
   library repository. `file://` sources need no credential; `github:` sources of public
   repositories clone anonymously (a private or missing repository asks for credentials).
 - `package.lock` records `name`, `url`, `version`, `ref`, `commit` and a `blake3:` content hash.
+- **Capability grants live in the lock.** A dependency that uses host services must be
+  granted them by its consumer: `Dep { name: "blood_udp", source: …, caps: [.Net, .Clock] }`.
+  `blood check` keeps refusing the dependency ("which its external package was not granted")
+  until `blood pkg lock` has written `caps: [.Clock, .Net]` into that dependency's `LockedDep`;
+  `blood pkg update <name>` keeps the grant. `std.sys.Poll` is satisfied by `.Net` (or `.Fs`,
+  `.Process`, `.Tty`); `Reactor.wait` also reads `std.sys.Clock`, hence `.Clock`.
+- `blood build` takes the entry as a positional argument: `blood build <ns>.main -o <out>
+  [--release]` (`--entry` is not a flag).
+- From GitHub, the published form is what a consumer writes:
+  `blood pkg add github:mzet97/blood-udp@v0.1.0 --name blood_udp --caps .Net,.Clock`, which
+  yields `Dep { name: "blood_udp", source: .Git { url: "https://github.com/mzet97/blood-udp.git", tag: "v0.1.0" }, caps: [.Clock, .Net] }`.
+- `/tmp` of the WSL2 distro does not survive between harness invocations (the VM is recycled);
+  binaries and clones that must persist live under `~/blooddds-lab/`.
 
 ## Ecosystem check (why the packages exist)
 
@@ -179,6 +192,98 @@ multicast received_from=127.0.0.1:43707 len=5 data=6d63617374
 ### Binary independence
 
 `readelf -d` on every probe binary lists `libc.so.6` as the only `NEEDED` entry (no RPATH/RUNPATH).
+The same holds for the release builds of `explicit_sub` and `explicit_pub` (M1:
+`docs/evidence/m1-loopback.log`).
+
+### Largest datagram across the loopback — `probe_mtu` (exit 0)
+
+```
+mtu size=1000 crosses=true
+mtu size=1400 crosses=true
+mtu size=1471 crosses=true
+mtu size=1472 crosses=true
+mtu size=1473 crosses=false
+mtu size=1500 crosses=false
+mtu size=2000 crosses=false
+mtu size=8000 crosses=false
+mtu size=65507 crosses=false
+mtu largest_unfragmented_loopback=1472
+```
+
+- **A datagram above 1472 octets never arrives on `127.0.0.1` of this host, and the send
+  succeeds**: `send_to` returns the full length, `Poll` never reports readability, nothing is
+  buffered. `ip link` shows `lo` with MTU 65536, but WSL2 in mirrored mode also has a
+  `loopback0` interface with MTU 1500, and the kernel does not fragment for that path (the
+  same cut-off appears with a plain Python socket, so it is not the Blood std). The first M1
+  seeded test of `blood_udp` was written with datagrams up to 1503 octets and failed for this
+  reason alone; it now stays under 1473.
+- Any network with MTU 1500 has the same limit, so this is the universal ceiling for an
+  unfragmented RTPS message. Consequences: `max_message_size` must be respected by
+  fragmentation (`DATA_FRAG`, M3) rather than left to IP; the loopback is a faithful place to
+  test that behaviour.
+- The socket receive buffer (`SO_RCVBUF`) is 212992 octets by default; a burst of about
+  200 datagrams of 1200 octets (288 KB) overflows it and the excess is lost as well.
+
+### Loopback ordering — kernel measurement and the seeded test of `blood_udp`
+
+| Senders | Datagrams | Inversions (global) | Inversions per sender |
+|---|---|---|---|
+| one socket | 3 × 20 B … 100 × 200 B, 32 × 1400 B | 0 | 0 |
+| two sockets alternating | 4 × 40 B | 1 | 0 |
+| two sockets alternating | 10 × 40 B | 3 | 0 |
+| two sockets alternating | 32 × 200 B | 6 | 0 |
+| two sockets alternating | 32 × 1400 B | 2 | 0 |
+| two sockets alternating | 32 × 50 B | 7 | 0 |
+
+UDP keeps the order **within one sending socket** on this loopback and does **not** keep it
+between two sockets. The seeded test of `blood_udp` asserts exactly that (whole, once, from
+its sender, in order per sender), and `explicit_sub` checks sequence numbers per writer, never
+a global order. Tests must not assert a global arrival order across writers.
+
+## Language facts observed in M1 (Blood 0.0.26)
+
+Each item below cost a failed `blood check` or a probe; the probes were scratch packages and
+are not part of any repository.
+
+- **`Result` has no `unwrap`/`unwrap_err`.** The surface is `is_ok`, `is_err`, `ok` (→
+  `Option<T>`), `err`, `value() fails { NotFound }`, `error() fails { NotFound }`,
+  `unwrap_or`, `map`, `map_err`, `and_then`. Inside a `try`/test, `result?` raises the error.
+- **`try f()` and `try { … }` without `catch` turn exactly one error type into a
+  `Result`.** `std.num.parse_u64` fails with two (`std.Malformed`, `std.Overflow`), so it is
+  handled with a `catch` whose body is the wanted type:
+  `try { Option.Some(parse_u64(s)?) } catch { std.Malformed { .. } | std.Overflow { .. } => Option.None }`.
+- **A last `catch` arm `e => …` may only read or print `e` when a single error type reaches
+  it.** With several, write one arm per type; and an error enum cannot be matched as
+  `Error { .. }` — every variant must be listed with `|`. Consequence for the API: public
+  functions return `Result<T, Error>` (see `docs/architecture.md`).
+- **`std.sys.Process.exit(code)` returns `()`, it is not "never returns".** A match arm that
+  exits must still produce the arm's type. Cleaner: a `config() -> Result<Config, str>` and
+  `return 2u8` inside the arm — `return` inside a match arm is accepted.
+- **`std.os.Fd` is linear and must be consumed on every exit path**, including the paths a
+  `?` in the middle of a block opens. Bind, then `defer std.sys.Net.close_quiet(move fd)`
+  immediately; never a failing call between obtaining an `Fd` and its `defer`. A helper that
+  reports why a bind failed and still hands out an `Fd` returns `Option<std.os.Fd>` through
+  `Result.ok()`; the reason comes from `try { "${bound.error()?}" } catch { std.NotFound { .. } => … }`.
+- **A view into an element of a `Vec` of non-`Copy` values cannot leave the function.**
+  Iterating `for sub in vec` borrows each element; any field bound from it, copied into
+  another `Vec` and returned, is rejected by the lowering as `BorrowedReturn` ("function
+  returns a borrowed register as owned") — also through an intermediate `let`, through a
+  helper function, and when the function raises instead of returning a `Result`. Moving the
+  element out with `Vec.pop()` instead fails as `LenderKilled`, and the compiler's hint gives
+  the rule: "keep a copy instead (`.clone()`, `.to_owned()` on a view, `.to_vec()` on a `[T]`
+  slice)". Iterating a `Vec` of `Copy` values copies and is fine. Hence `blood_dds.Incoming`
+  owns its payload.
+- **`std.Vec.pop` returns `T` and fails with `std.NotFound`** (it is not an `Option`).
+- **`??` is for `Option`-shaped enums** (one fieldless variant, one with a field); on a
+  `Result<T, E>` use `unwrap_or(fallback)`.
+- **`std.sys.Poll.wait` appends to the event vector and returns its length without clearing
+  it**; readiness is level-triggered (a socket stays readable while datagrams wait in it).
+  `blood_udp.Reactor` clears before every wait.
+- **`octetsToInlineQos` in `DATA`:** every implementation writes 16 while the literal offset
+  to the inline QoS is 20; the decoder accepts both (see `blood-rtps` README).
+- `--entry` is not a `blood build` flag; the entry is positional and `-o` names the output.
+- The runner discards stdout/stderr of passing tests; to see values, build a probe with a
+  `main` (`examples/probes/*.blood` pattern) rather than printing from a test.
 
 ## Build performance on `/mnt/d` (drvfs)
 
@@ -189,11 +294,15 @@ Windows drive mounted in WSL; acceptable, so the repositories stay in `D:\TI\git
 
 ```sh
 export PATH="$HOME/.local/bin:$PATH"
+export BLOOD_TOOLCHAIN_AUTO=1
+mkdir -p ~/blooddds-lab/bin
 cd /mnt/d/TI/git/blood-udp
-for p in bytes clock udp nonblocking multicast; do
-  blood build "blood_udp_examples.probe_$p.main" -o "/tmp/probe_$p" && "/tmp/probe_$p"
+for p in bytes clock udp nonblocking multicast reuse mtu; do
+  blood build "blood_udp_examples.probe_$p.main" -o ~/blooddds-lab/bin/probe_$p && ~/blooddds-lab/bin/probe_$p
 done
 ```
 
 Run each probe under `timeout` the first time on a new platform: a blocking receive with nothing
-to read never returns.
+to read never returns. The M1 gate, the two-process exchange, the independence audit and the
+clean-consumer check are reproduced by `bash docs/evidence/run-m1.sh [gate|loopback|audit|publish]`
+(see the script for what each one records).

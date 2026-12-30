@@ -1,0 +1,250 @@
+namespace blood_dds_examples.explicit_sub
+
+// The reader side of "RTPS with explicit destinations" (M1): binds the address the writer
+// was given, waits for DATA datagrams, decodes each sample by the writer's entity, and
+// checks what a reader can check without discovery or reliability: sequence numbers that
+// advance by one per writer, well-formed payloads, the marker that ends the run.
+//
+//   BLOOD_DDS_HOST        IPv4 address to bind (default 127.0.0.1)
+//   BLOOD_DDS_PORT        UDP port to bind      (default 17411)
+//   BLOOD_DDS_TIMEOUT_MS  give up after         (default 10000)
+//
+// Exit status: 0 when the marker arrived and every sample was well formed, 1 when the
+// timeout passed first, a sample was rejected or the address could not be bound, 2 on bad
+// configuration.
+
+const DEFAULT_HOST: str = "127.0.0.1"
+const DEFAULT_PORT: str = "17411"
+const DEFAULT_TIMEOUT_MS: str = "10000"
+
+fn env_or(name: str, fallback: str) -> str needs { std.sys.Env } {
+    match std.sys.Env.var(name) {
+        .Some(v) => v,
+        .None => fallback,
+    }
+}
+
+fn say(line: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("$line\n")?
+}
+
+fn complain(line: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("explicit_sub: $line")
+}
+
+/// A non-negative number from the environment, or None when it is not one.
+fn env_number(name: str, fallback: str) -> Option<u64> needs { std.sys.Env } {
+    try {
+        Option.Some(std.num.parse_u64(env_or(name, fallback))?)
+    } catch {
+        std.Malformed { .. } | std.Overflow { .. } => Option.None,
+    }
+}
+
+fn env_ipv4(name: str, fallback: str) -> Option<std.sys.Ipv4Addr> needs { std.sys.Env } {
+    let parsed: Result<std.sys.Ipv4Addr, std.Malformed> = try std.sys.Ipv4Addr.parse(env_or(name, fallback))
+    parsed.ok()
+}
+
+/// Where to listen and how long to wait.
+@derive(Copy)
+struct Config {
+    ip: std.sys.Ipv4Addr
+    port: u64
+    timeout_ms: u64
+}
+
+/// Reads the environment; the error says which variable is wrong.
+fn config() -> Result<Config, str> needs { std.sys.Env } {
+    let ip = match env_ipv4("BLOOD_DDS_HOST", DEFAULT_HOST) {
+        .Some(ip) => ip,
+        .None => return .Err("BLOOD_DDS_HOST is not an IPv4 address"),
+    }
+    let port = match env_number("BLOOD_DDS_PORT", DEFAULT_PORT) {
+        .Some(p) => p,
+        .None => return .Err("BLOOD_DDS_PORT is not a number"),
+    }
+    if port == 0 || port > 65535 {
+        return .Err("BLOOD_DDS_PORT must be between 1 and 65535")
+    }
+    let timeout_ms = match env_number("BLOOD_DDS_TIMEOUT_MS", DEFAULT_TIMEOUT_MS) {
+        .Some(t) => t,
+        .None => return .Err("BLOOD_DDS_TIMEOUT_MS is not a number"),
+    }
+    .Ok(Config { ip, port, timeout_ms })
+}
+
+/// What the reader has seen from one writer.
+@derive(Copy)
+struct Progress {
+    last_sn: u64
+    count: u64
+}
+
+/// Everything one run accumulates.
+@derive(Copy)
+struct Session {
+    tests: Progress
+    sensors: Progress
+    marker_seen: bool
+    rejected: bool
+    datagrams: u64
+}
+
+/// The sequence number to record for a writer, or None on a repeat, a gap or an invalid
+/// number. Sequence numbers advance by one: a repeat is a duplicate, a jump a loss.
+fn next_sn(p: Progress, sn: Option<u64>, who: str) -> Option<u64> needs { std.sys.Stdio } {
+    match sn {
+        .Some(n) => {
+            if n != p.last_sn + 1 {
+                complain("$who sequence $n after ${p.last_sn}")
+                .None
+            } else {
+                .Some(n)
+            }
+        },
+        .None => {
+            complain("$who sent an invalid sequence number")
+            .None
+        },
+    }
+}
+
+/// Checks one sample against its writer's progress; the test type ends the run on the marker.
+fn take_sample(mut s: Session, sample: blood_dds.Incoming) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let sn = sample.writer_sn.to_u64()
+    if sample.writer.entity_id == blood_dds_examples.types.TEST_WRITER {
+        match blood_dds_examples.types.decode_test(sample.payload) {
+            .Err(e) => {
+                s.rejected = true
+                complain("test sample sn ${blood_rtps.SequenceNumber.text(sample.writer_sn)} is not a TestMessage: $e")
+            },
+            .Ok(m) => {
+                match next_sn(s.tests, sn, "test writer") {
+                    .Some(n) => s.tests.last_sn = n,
+                    .None => s.rejected = true,
+                }
+                s.tests.count += 1
+                say("#${s.tests.count} test sn=${s.tests.last_sn} id=${m.id} value=${m.value} text=${m.text}")?
+                if m.id == -1 {
+                    s.marker_seen = true
+                }
+            },
+        }
+    } else if sample.writer.entity_id == blood_dds_examples.types.SENSOR_WRITER {
+        match blood_dds_examples.types.decode_sensor(sample.payload) {
+            .Err(e) => {
+                s.rejected = true
+                complain("sensor sample sn ${blood_rtps.SequenceNumber.text(sample.writer_sn)} is not a SensorReading: $e")
+            },
+            .Ok(r) => {
+                match next_sn(s.sensors, sn, "sensor writer") {
+                    .Some(n) => s.sensors.last_sn = n,
+                    .None => s.rejected = true,
+                }
+                s.sensors.count += 1
+                say("#${s.sensors.count} sensor sn=${s.sensors.last_sn} sensor=${r.sensor} centi_celsius=${r.centi_celsius}")?
+            },
+        }
+    } else {
+        s.rejected = true
+        complain("sample from unknown writer ${blood_rtps.Guid.text(sample.writer)}")
+    }
+}
+
+/// Decodes one datagram and takes every sample in it.
+fn take_datagram(mut s: Session, bytes: [u8]) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    s.datagrams += 1
+    let stats = blood_rtps.ParseStats.new()
+    match blood_dds.incoming(bytes, mut stats) {
+        .Err(e) => {
+            s.rejected = true
+            complain("malformed datagram: $e")
+        },
+        .Ok(samples) => {
+            if stats.invalid_submessages > 0 || stats.unknown_submessages > 0 {
+                complain("datagram held ${stats.invalid_submessages} invalid and ${stats.unknown_submessages} unknown submessage(s)")
+            }
+            for sample in samples {
+                take_sample(mut s, sample)?
+            }
+        },
+    }
+}
+
+/// Binds the reader's address; on failure reports the address and the reason, and yields None.
+fn bind_reader(local: std.sys.SocketAddr) -> Option<std.os.Fd> needs { std.sys.Net, std.sys.Stdio } {
+    let bound: Result<std.os.Fd, std.sys.IoError> = try std.sys.bind_udp(local)
+    if bound.is_err() {
+        let reason: str = try { "${bound.error()?}" } catch { std.NotFound { .. } => "unknown reason" }
+        complain("cannot bind ${std.sys.SocketAddr.text(local)}: $reason")
+    }
+    bound.ok()
+}
+
+fn run() -> u8 needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    let cfg = match config() {
+        .Ok(c) => c,
+        .Err(msg) => {
+            complain(msg)
+            return 2u8
+        },
+    }
+    let local = std.sys.SocketAddr.v4(cfg.ip, cfg.port.to_u16())
+    let rx = match bind_reader(local) {
+        .Some(fd) => fd,
+        .None => return 1u8,
+    }
+    defer std.sys.Net.close_quiet(move rx)
+    std.sys.Net.set_nonblocking(rx, true)?
+    let reactor = blood_udp.Reactor.open()?
+    defer blood_udp.Reactor.close(mut reactor)
+    blood_udp.Reactor.watch(mut reactor, rx, 1)?
+    let deadline = std.sys.Clock.now() + cfg.timeout_ms * 1_000_000
+    let s = Session {
+        tests: Progress { last_sn: 0, count: 0 },
+        sensors: Progress { last_sn: 0, count: 0 },
+        marker_seen: false,
+        rejected: false,
+        datagrams: 0,
+    }
+    say("explicit_sub: listening on ${std.sys.SocketAddr.text(local)}")?
+    let buf = std.bytes.Bytes.with_capacity(65536)
+    while !s.marker_seen {
+        let now = std.sys.Clock.now()
+        let left = if deadline > now { deadline - now } else { 0 }
+        let n = blood_udp.Reactor.wait(mut reactor, .Some(left))?
+        if n == 0 {
+            break
+        }
+        let packets: Vec<blood_udp.Packet> = []
+        let dropped = blood_udp.recv_all(rx, mut buf, 65507, mut packets)?
+        if dropped > 0 {
+            s.rejected = true
+            complain("$dropped datagram(s) above the receive buffer dropped")
+        }
+        for p in packets {
+            take_datagram(mut s, buf.view_range(p.offset, p.offset + p.len))?
+        }
+    }
+    if s.marker_seen {
+        say("explicit_sub: marker received: ${s.tests.count} test samples, ${s.sensors.count} sensor readings, ${s.datagrams} datagrams")?
+        if s.rejected {
+            1u8
+        } else {
+            0u8
+        }
+    } else {
+        complain("timed out after ${cfg.timeout_ms} ms with ${s.tests.count} test and ${s.sensors.count} sensor samples")
+        1u8
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Env } {
+    try { run()? } catch {
+        e => {
+            std.sys.Stdio.eprintln("explicit_sub: $e")
+            1u8
+        },
+    }
+}
