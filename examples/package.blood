@@ -4,8 +4,8 @@ Package {
     entry: "blood_dds_examples.explicit_sub.main"
     deps: [
         Dep { name: "blood_dds", source: .Path { path: ".." }, caps: [.Net, .Clock] }
-        Dep { name: "blood_cdr", source: .Git { url: "https://github.com/mzet97/blood-cdr.git", tag: "v0.1.1" } }
-        Dep { name: "blood_rtps", source: .Git { url: "https://github.com/mzet97/blood-rtps.git", tag: "v0.2.0" } }
-        Dep { name: "blood_udp", source: .Git { url: "https://github.com/mzet97/blood-udp.git", tag: "v0.2.0" }, caps: [.Net, .Clock] }
+        Dep { name: "blood_cdr", source: .Git { url: "file:///mnt/d/TI/git/blood-cdr", branch: "main" } }
+        Dep { name: "blood_rtps", source: .Git { url: "file:///mnt/d/TI/git/blood-rtps", branch: "main" } }
+        Dep { name: "blood_udp", source: .Git { url: "file:///mnt/d/TI/git/blood-udp", branch: "main" }, caps: [.Net, .Clock] }
     ]
 }
