@@ -197,3 +197,65 @@ test "one writer, two readers, three sequences: each reader gets every sample on
     assert l.b.stats.samples_received == 3 && l.others[0].stats.samples_received == 3
     assert l.net.stats.lost == 1
 }
+
+test "every datagram names its destination in INFO_DST; a datagram naming another participant is ignored" {
+    let l = discovered(blood_dds.Qos.reliable())
+    // the data and the heartbeat to a known participant carry its prefix first
+    let sent = a_write(mut l, 1)
+    assert sent.len() >= 1
+    for d in sent {
+        let stats = blood_rtps.ParseStats.new()
+        let decoded: Result<blood_rtps.Message, blood_rtps.Error> = try { blood_rtps.decode(d.bytes, mut stats)? }
+        match decoded {
+            .Ok(m) => {
+                assert m.submessages.len() >= 2
+                match m.submessages[0] {
+                    .InfoDestination { guid_prefix } => assert guid_prefix == l.b.config.prefix,
+                    _ => assert false,
+                }
+            },
+            .Err(_) => assert false,
+        }
+    }
+    // the announcement to a peer not known yet names the unknown destination, as CycloneDDS does
+    let fresh = pair_lab(blood_dds.Qos.reliable())
+    let hello = fresh.a.announce()
+    assert hello.len() == 1
+    let stats2 = blood_rtps.ParseStats.new()
+    let decoded2: Result<blood_rtps.Message, blood_rtps.Error> = try { blood_rtps.decode(hello[0].bytes, mut stats2)? }
+    match decoded2 {
+        .Ok(m) => match m.submessages[0] {
+            .InfoDestination { guid_prefix } => assert guid_prefix == blood_rtps.GUID_PREFIX_UNKNOWN,
+            _ => assert false,
+        },
+        .Err(_) => assert false,
+    }
+    // a datagram whose INFO_DST names a third participant is not for A: nothing is answered
+    let other = blood_rtps.GuidPrefix.of([9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9])
+    let hb = blood_rtps.Action.Heartbeat {
+        writer: blood_rtps.Guid { prefix: l.b.config.prefix, entity_id: blood_rtps.ENTITYID_SEDP_BUILTIN_PUBLICATIONS_WRITER },
+        reader: .Some(blood_rtps.Guid { prefix: l.a.config.prefix, entity_id: blood_rtps.ENTITYID_SEDP_BUILTIN_PUBLICATIONS_READER }),
+        first_sn: 1,
+        last_sn: 1,
+        count: 7,
+    }
+    let m = blood_rtps.Message.new(blood_rtps.MessageHeader { version: blood_rtps.PROTOCOL_VERSION, vendor_id: blood_rtps.VENDORID_UNKNOWN, guid_prefix: l.b.config.prefix })
+    m.push(blood_rtps.Submessage.InfoDestination { guid_prefix: other })
+    m.push(blood_rtps.action_submessage(hb, [])?)
+    let bytes = blood_rtps.encode(m, .LittleEndian)?
+    let reply = l.a.on_datagram(bytes, l.b.metatraffic)
+    assert reply.len() == 0
+    // the same heartbeat naming A is answered
+    let again = blood_rtps.Message.new(blood_rtps.MessageHeader { version: blood_rtps.PROTOCOL_VERSION, vendor_id: blood_rtps.VENDORID_UNKNOWN, guid_prefix: l.b.config.prefix })
+    again.push(blood_rtps.Submessage.InfoDestination { guid_prefix: l.a.config.prefix })
+    again.push(blood_rtps.action_submessage(blood_rtps.Action.Heartbeat {
+        writer: blood_rtps.Guid { prefix: l.b.config.prefix, entity_id: blood_rtps.ENTITYID_SEDP_BUILTIN_PUBLICATIONS_WRITER },
+        reader: .Some(blood_rtps.Guid { prefix: l.a.config.prefix, entity_id: blood_rtps.ENTITYID_SEDP_BUILTIN_PUBLICATIONS_READER }),
+        first_sn: 1,
+        last_sn: 1,
+        count: 8,
+    }, [])?)
+    let bytes2 = blood_rtps.encode(again, .LittleEndian)?
+    let reply2 = l.a.on_datagram(bytes2, l.b.metatraffic)
+    assert reply2.len() == 1
+}

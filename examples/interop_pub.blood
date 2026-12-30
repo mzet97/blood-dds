@@ -1,0 +1,176 @@
+namespace blood_dds_examples.interop_pub
+
+// The publisher side of the interoperability contract (master prompt § 7.1): a Blood
+// participant that writes `InteropTestMessage` samples for a CycloneDDS reader, over RTPS 2.5
+// by unicast on the laboratory's loopback address. The environment is the one the Rust
+// `interop_pub.rs` reads; `interop.blood` lists the variables and the exit status.
+//
+//   DDS_MATCH_MS      how long to wait for a reader before writing   (default 15000)
+//   DDS_INTERVAL_MS   between two samples                             (default 50)
+//   DDS_SETTLE_MS     pumping after the marker, for the answers      (default 500)
+//   DDS_FIRST_ID      the id of the first sample                      (default 0)
+//   DDS_NO_MARKER     1: write the samples and leave without the marker (default 0) — the
+//                     matrix of a restarted peer has a second publisher finish the set
+//   DDS_TYPE          interop or other: the type the writer announces (default interop); `other`
+//                     is the same octets under another type name, which no reader of
+//                     InteropTestMessage may match
+//
+// Exit status: 0 when the samples and the marker were written after a reader matched, 1 when
+// no reader matched in time or a write failed, 2 on bad configuration.
+
+fn run() -> u8 needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    let cfg = match blood_dds_examples.interop.config() {
+        .Ok(c) => c,
+        .Err(m) => {
+            blood_dds_examples.interop.complain("interop_pub", m)
+            return 2u8
+        },
+    }
+    let match_ms = match blood_dds_examples.interop.env_number("DDS_MATCH_MS", 15000) {
+        .Ok(m) => m,
+        .Err(m) => {
+            blood_dds_examples.interop.complain("interop_pub", m)
+            return 2u8
+        },
+    }
+    let interval_ms = match blood_dds_examples.interop.env_number("DDS_INTERVAL_MS", 50) {
+        .Ok(m) => m,
+        .Err(m) => {
+            blood_dds_examples.interop.complain("interop_pub", m)
+            return 2u8
+        },
+    }
+    let settle_ms = match blood_dds_examples.interop.env_number("DDS_SETTLE_MS", 500) {
+        .Ok(m) => m,
+        .Err(m) => {
+            blood_dds_examples.interop.complain("interop_pub", m)
+            return 2u8
+        },
+    }
+    let first = match blood_dds_examples.interop.env_number("DDS_FIRST_ID", 0) {
+        .Ok(f) => f,
+        .Err(m) => {
+            blood_dds_examples.interop.complain("interop_pub", m)
+            return 2u8
+        },
+    }
+    if first + cfg.count > 2147483647 {
+        blood_dds_examples.interop.complain("interop_pub", "DDS_FIRST_ID is too large")
+        return 2u8
+    }
+    let with_marker = !blood_dds_examples.interop.env_flag("DDS_NO_MARKER")
+    let kind = blood_dds_examples.interop.env_or("DDS_TYPE", "interop")
+    if kind != "interop" && kind != "other" {
+        blood_dds_examples.interop.complain("interop_pub", "DDS_TYPE must be interop or other")
+        return 2u8
+    }
+    let p = match blood_dds_examples.interop.participant(cfg) {
+        .Ok(opened) => opened,
+        .Err(m) => {
+            blood_dds_examples.interop.complain("interop_pub", m)
+            return 1u8
+        },
+    }
+    defer blood_dds.DomainParticipant.close(move p)
+    if kind == "other" {
+        let topic = blood_dds.Topic.new<blood_dds_examples.types.OtherMessage>(cfg.topic.clone())
+        let writer = match blood_dds.DomainParticipant.create_writer<blood_dds_examples.types.OtherMessage>(mut p, move topic, blood_dds_examples.interop.qos(cfg)) {
+            .Ok(w) => w,
+            .Err(m) => {
+                blood_dds_examples.interop.complain("interop_pub", m)
+                return 1u8
+            },
+        }
+        blood_dds_examples.interop.say("interop_pub: domain ${cfg.domain} topic \"${cfg.topic}\" type ${blood_dds_examples.types.OTHER_TYPE_NAME} participant ${blood_rtps.Guid.text(writer.guid)} index ${p.core.config.participant_index}")?
+        if !await_reader(mut p, writer, match_ms)? {
+            return 1u8
+        }
+        let samples: Vec<(blood_dds_examples.types.OtherMessage, str)> = []
+        let i: u64 = 0
+        while i < cfg.count {
+            let id = (first + i).to_i32()
+            samples.push((blood_dds_examples.types.OtherMessage { id, value: id * 10, text: "hello" }, "#${i + 1} id=$id value=${id * 10} text=hello"))
+            i += 1
+        }
+        send_all(mut p, writer, move samples, blood_dds_examples.types.OtherMessage { id: -1, value: -1, text: "done" }, with_marker, interval_ms, settle_ms)?
+    } else {
+        let topic = blood_dds.Topic.new<blood_dds_examples.types.TestMessage>(cfg.topic.clone())
+        let writer = match blood_dds.DomainParticipant.create_writer<blood_dds_examples.types.TestMessage>(mut p, move topic, blood_dds_examples.interop.qos(cfg)) {
+            .Ok(w) => w,
+            .Err(m) => {
+                blood_dds_examples.interop.complain("interop_pub", m)
+                return 1u8
+            },
+        }
+        blood_dds_examples.interop.say("interop_pub: domain ${cfg.domain} topic \"${cfg.topic}\" type ${blood_dds_examples.types.INTEROP_TYPE_NAME} participant ${blood_rtps.Guid.text(writer.guid)} index ${p.core.config.participant_index}")?
+        if !await_reader(mut p, writer, match_ms)? {
+            return 1u8
+        }
+        let samples: Vec<(blood_dds_examples.types.TestMessage, str)> = []
+        let i: u64 = 0
+        while i < cfg.count {
+            let id = (first + i).to_i32()
+            samples.push((blood_dds_examples.types.TestMessage { id, value: id * 10, text: "hello" }, "#${i + 1} id=$id value=${id * 10} text=hello"))
+            i += 1
+        }
+        send_all(mut p, writer, move samples, blood_dds_examples.types.TestMessage { id: -1, value: -1, text: "done" }, with_marker, interval_ms, settle_ms)?
+    }
+}
+
+/// Waits for a reader of `endpoint` to match, pumping the participant; says so, or complains.
+fn await_reader<T: blood_dds.TypeSupport>(mut p: blood_dds.DomainParticipant, writer: blood_dds.DataWriter<T>, match_ms: u64) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    if !blood_dds.DomainParticipant.wait_for_writer(mut p, writer, match_ms * 1000000) {
+        blood_dds_examples.interop.complain("interop_pub", "TIMEOUT: no reader matched within ${match_ms} ms")
+        return false
+    }
+    blood_dds_examples.interop.say("interop_pub: matched a reader")?
+    true
+}
+
+/// Writes each sample, a line per sample, `interval_ms` from the previous one; the marker last
+/// unless it was left out; then pumps for `settle_ms` so the answers go out. 0 when all went.
+fn send_all<T: blood_dds.TypeSupport>(mut p: blood_dds.DomainParticipant, writer: blood_dds.DataWriter<T>, move samples: Vec<(T, str)>, marker: T, with_marker: bool, interval_ms: u64, settle_ms: u64) -> u8 needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    let n = samples.len()
+    for s in move samples {
+        let (value, line) = s
+        match blood_dds.DomainParticipant.write(mut p, writer, value) {
+            .Ok(_) => (),
+            .Err(m) => {
+                blood_dds_examples.interop.complain("interop_pub", "cannot write: $m")
+                return 1u8
+            },
+        }
+        blood_dds_examples.interop.say(line)?
+        match blood_dds_examples.interop.pause(mut p, interval_ms) {
+            .Ok(_) => (),
+            .Err(m) => {
+                blood_dds_examples.interop.complain("interop_pub", m)
+                return 1u8
+            },
+        }
+    }
+    let what = if with_marker {
+        match blood_dds.DomainParticipant.write(mut p, writer, marker) {
+            .Ok(_) => (),
+            .Err(m) => {
+                blood_dds_examples.interop.complain("interop_pub", "cannot write the marker: $m")
+                return 1u8
+            },
+        }
+        "samples and the marker"
+    } else {
+        "samples without the marker"
+    }
+    let _ = blood_dds_examples.interop.pause(mut p, settle_ms)
+    blood_dds_examples.interop.say("OK: wrote $n $what")?
+    0u8
+}
+
+pub fn main() -> u8 needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Env } {
+    try { run()? } catch {
+        e => {
+            std.sys.Stdio.eprintln("interop_pub: $e")
+            1u8
+        },
+    }
+}

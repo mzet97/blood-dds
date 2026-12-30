@@ -1,0 +1,269 @@
+namespace blood_dds_examples.interop
+
+// What the two interop examples share: the contract of the master prompt § 7.1 read from the
+// environment, the address of the laboratory, where to announce, and the output conventions.
+//
+//   DDS_DOMAIN_ID          domain of both sides             (default 0; the laboratory uses 37)
+//   DDS_TOPIC_NAME         topic of both sides              (default interop_test)
+//   DDS_PUB_COUNT          samples before the marker        (default 10)
+//   DDS_ADDRESS            IPv4 address to bind and announce (default 10.255.255.254: an address
+//                          of this host's own loopback, where CycloneDDS listens — ENV-20)
+//   DDS_PARTICIPANT_INDEX  first participant index to bind  (default 7; CycloneDDS takes the
+//                          lowest free one)
+//   DDS_RELIABILITY        reliable or best-effort          (default reliable)
+//   DDS_PEER               an extra unicast destination to announce to, ip:port
+//   DDS_LEASE_S            the lease the participant announces, seconds (default 20, 2 to 300):
+//                          a peer that stops announcing is forgotten when it ends
+//
+// Exit status: 0 success, 1 runtime failure (no match, timeout, rejected sample, a port that
+// cannot be bound), 2 on bad configuration.
+
+pub const DEFAULT_TOPIC: str = "interop_test"
+pub const DEFAULT_COUNT: u64 = 10
+pub const DEFAULT_ADDRESS: str = "10.255.255.254"
+pub const DEFAULT_INDEX: u64 = 7
+
+/// How many participant indexes of the domain receive the announcement besides `DDS_PEER`:
+/// every side of the laboratory lives on the loopback address, so eleven small datagrams a
+/// second find a peer without telling either side the other's index.
+pub const PEER_INDEXES: u32 = 11
+
+pub struct Config {
+    pub domain: u32
+    pub topic: str
+    pub count: u64
+    pub address: std.sys.Ipv4Addr
+    pub index: u32
+    pub reliable: bool
+    /// An extra destination to announce to.
+    pub peer: Option<(std.sys.Ipv4Addr, u32)>
+    /// The lease announced, in seconds.
+    pub lease_s: u32
+}
+
+pub fn env_or(name: str, fallback: str) -> str needs { std.sys.Env } {
+    match std.sys.Env.var(name) {
+        .Some(v) => v,
+        .None => fallback,
+    }
+}
+
+/// A non-negative number from the environment, or an error naming the variable.
+pub fn env_number(name: str, fallback: u64) -> Result<u64, str> needs { std.sys.Env } {
+    try {
+        .Ok(std.num.parse_u64(env_or(name, "${fallback}"))?)
+    } catch {
+        std.Malformed { .. } | std.Overflow { .. } => .Err("$name is not a number"),
+    }
+}
+
+/// The port of `text`, between 1 and 65535.
+fn parse_port(text: str) -> Result<u64, str> {
+    let port: Result<u64, str> = try {
+        .Ok(std.num.parse_u64(text)?)
+    } catch {
+        std.Malformed { .. } | std.Overflow { .. } => .Err("DDS_PEER has no port"),
+    }
+    match port {
+        .Ok(p) => {
+            if p == 0 || p > 65535 {
+                .Err("DDS_PEER port must be between 1 and 65535")
+            } else {
+                .Ok(p)
+            }
+        },
+        .Err(m) => .Err(m),
+    }
+}
+
+/// Parses `ip:port`; the error names what is missing.
+fn parse_peer(text: str) -> Result<(std.sys.Ipv4Addr, u32), str> {
+    let parts = std.text.splitn(text, ":", 2)
+    if parts.len() != 2 {
+        return .Err("DDS_PEER is not ip:port")
+    }
+    let parsed: Result<std.sys.Ipv4Addr, std.Malformed> = try { std.sys.Ipv4Addr.parse(parts[0])? }
+    let ip = match parsed {
+        .Ok(ip) => ip,
+        .Err(_) => return .Err("DDS_PEER has no IPv4 address"),
+    }
+    let port = match parse_port(parts[1]) {
+        .Ok(p) => p,
+        .Err(m) => return .Err(m),
+    }
+    .Ok((ip, port.to_u32()))
+}
+
+/// Reads the environment; the error says which variable is wrong.
+pub fn config() -> Result<Config, str> needs { std.sys.Env } {
+    let domain = match env_number("DDS_DOMAIN_ID", 0) {
+        .Ok(d) => d,
+        .Err(m) => return .Err(m),
+    }
+    if domain > 232 {
+        return .Err("DDS_DOMAIN_ID must be at most 232 for the default port mapping")
+    }
+    let parsed: Result<std.sys.Ipv4Addr, std.Malformed> = try { std.sys.Ipv4Addr.parse(env_or("DDS_ADDRESS", DEFAULT_ADDRESS))? }
+    let address = match parsed {
+        .Ok(a) => a,
+        .Err(_) => return .Err("DDS_ADDRESS is not an IPv4 address"),
+    }
+    let index = match env_number("DDS_PARTICIPANT_INDEX", DEFAULT_INDEX) {
+        .Ok(i) => i,
+        .Err(m) => return .Err(m),
+    }
+    if index > 200 {
+        return .Err("DDS_PARTICIPANT_INDEX must be at most 200")
+    }
+    let reliability = env_or("DDS_RELIABILITY", "reliable")
+    let reliable = if reliability == "reliable" {
+        true
+    } else if reliability == "best-effort" {
+        false
+    } else {
+        return .Err("DDS_RELIABILITY must be reliable or best-effort")
+    }
+    let count = match env_number("DDS_PUB_COUNT", DEFAULT_COUNT) {
+        .Ok(c) => c,
+        .Err(m) => return .Err(m),
+    }
+    let peer_text = env_or("DDS_PEER", "")
+    let peer: Option<(std.sys.Ipv4Addr, u32)> = if peer_text.len() == 0 {
+        .None
+    } else {
+        match parse_peer(peer_text) {
+            .Ok(p) => .Some(p),
+            .Err(m) => return .Err(m),
+        }
+    }
+    let lease = match env_number("DDS_LEASE_S", 20) {
+        .Ok(l) => l,
+        .Err(m) => return .Err(m),
+    }
+    if lease < 2 || lease > 300 {
+        return .Err("DDS_LEASE_S must be between 2 and 300")
+    }
+    .Ok(Config { domain: domain.to_u32(), topic: env_or("DDS_TOPIC_NAME", DEFAULT_TOPIC), count, address, index: index.to_u32(), reliable, peer, lease_s: lease.to_u32() })
+}
+
+/// True when the variable is set to `1`.
+pub fn env_flag(name: str) -> bool needs { std.sys.Env } {
+    env_or(name, "0") == "1"
+}
+
+pub fn say(line: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("$line\n")?
+}
+
+pub fn complain(who: str, line: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("$who: $line")
+}
+
+/// RELIABLE (or BEST_EFFORT), VOLATILE, KEEP_LAST 16: room for ten samples and the marker.
+pub fn qos(cfg: Config) -> blood_dds.Qos {
+    blood_dds.Qos { reliable: cfg.reliable, transient_local: false, depth: 16 }
+}
+
+/// Opens the participant of `cfg`: the address bound and announced, the lowest free index
+/// from `cfg.index`, announcing itself to every early participant index of the domain on the
+/// address — where CycloneDDS listens — and to `DDS_PEER` when given.
+pub fn participant(cfg: Config) -> Result<blood_dds.DomainParticipant, str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let peers: Vec<blood_rtps.Locator> = []
+    let o = cfg.address.octets()
+    let i: u32 = 0
+    while i < PEER_INDEXES {
+        let port: Result<u16, blood_rtps.Error> = try { blood_rtps.PortMapping.spdp_unicast_port(blood_rtps.DEFAULT_PORT_MAPPING, cfg.domain, i)? }
+        match port {
+            .Ok(p) => peers.push(blood_rtps.Locator.udp4(o[0], o[1], o[2], o[3], p.to_u32())),
+            .Err(_) => (),
+        }
+        i += 1
+    }
+    match cfg.peer {
+        .Some((ip, port)) => {
+            let po = ip.octets()
+            peers.push(blood_rtps.Locator.udp4(po[0], po[1], po[2], po[3], port))
+        },
+        .None => (),
+    }
+    // The announcements are ten a second and the SEDP heartbeats five, so a participant that
+    // appears is known to the other side within 100 ms — the period implementations default to
+    // is a second, and the interoperability contract (§ 7.1) gives the publisher 500 ms before
+    // its first sample. A VOLATILE writer owes a late reader nothing from before the match, so
+    // matching late is losing samples. The lease is `DDS_LEASE_S`.
+    let opts = blood_dds.Options {
+        domain: cfg.domain,
+        address: cfg.address,
+        first_index: cfg.index,
+        lease_s: cfg.lease_s,
+        announce_every_ns: 100000000,
+        heartbeat_every_ns: 200000000,
+    }
+    blood_dds.DomainParticipant.open(opts, move peers)
+}
+
+/// Pumps the participant for `ms` milliseconds — the whole of them, however many datagrams
+/// arrive meanwhile: the clock decides, so the timers run, the answers go out, and a write
+/// interval stays an interval. (A single poll returns at the first datagram, and the discovery
+/// traffic of the first second would turn a 50 ms interval into a burst; a KEEP_LAST 1 reader
+/// on the other side then loses samples it never had the time to take.)
+pub fn pause(mut p: blood_dds.DomainParticipant, ms: u64) -> Result<u64, str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let until = std.sys.Clock.now() + ms * 1000000
+    let total: u64 = 0
+    let again = true
+    while again {
+        let now = std.sys.Clock.now()
+        if now >= until {
+            again = false
+        } else {
+            total += p.poll(.Some(until - now))?
+        }
+    }
+    .Ok(total)
+}
+
+/// Whether the examples print the participant's counters on every poll (`DDS_TRACE=1`): what
+/// came in, what is known, what matched — the first thing to look at when a peer stays silent.
+pub fn tracing() -> bool needs { std.sys.Env } {
+    env_or("DDS_TRACE", "0") == "1"
+}
+
+/// One line of the participant's counters; `matched` is the count of the endpoint in play. The
+/// known participants are named by their GUID prefixes, so a restart shows as a new one.
+pub fn counters(p: blood_dds.DomainParticipant, matched: u64) -> str {
+    let s = p.core.stats
+    let known: Vec<str> = []
+    for r in p.core.remotes {
+        let g = r.data.guid
+        known.push(blood_rtps.Guid.text(blood_rtps.Guid.participant(g)))
+    }
+    "spdp sent=${s.spdp_sent} rx=${s.spdp_received}  sedp sent=${s.sedp_sent} rx=${s.sedp_received}  samples rx=${s.samples_received}  participants known=${p.core.remotes.len()} expired=${s.expired} [${std.text.join(known, ", ")}]  remote endpoints=${p.core.remote_endpoints.len()}  local endpoints=${p.core.endpoints.len()}  matched=$matched"
+}
+
+/// True when the participant of `writer` — the writer of the samples read so far — is no
+/// longer known: its lease ended, or it withdrew. A publisher that starts again is another
+/// participant, with another GUID.
+pub fn writer_gone(p: blood_dds.DomainParticipant, writer: blood_rtps.Guid) -> bool {
+    let who = blood_rtps.Guid.participant(writer)
+    for r in p.core.remotes {
+        if r.data.guid == who {
+            return false
+        }
+    }
+    true
+}
+
+/// The participant of `endpoint`, as text.
+pub fn participant_text(endpoint: blood_rtps.Guid) -> str {
+    blood_rtps.Guid.text(blood_rtps.Guid.participant(endpoint))
+}
+
+/// The last refusal of the participant, for the trace; empty when none was refused.
+pub fn refusal(p: blood_dds.DomainParticipant) -> str {
+    p.core.last_refusal.clone()
+}
+
+/// The last SEDP sample the participant received, for the trace.
+pub fn last_sedp(p: blood_dds.DomainParticipant) -> str {
+    p.core.last_sedp.clone()
+}

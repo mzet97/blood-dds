@@ -61,11 +61,17 @@ pub fn p_policy(id: u16, kind: i32, second: u32, third: u32) -> blood_rtps.Param
     p_bytes(id, move v)
 }
 
-/// The CDR_LE encapsulation followed by a parameter list ended by the sentinel: the
-/// SerializedPayload of a discovery sample.
+/// The encapsulation header of every discovery sample (RTPS 2.5 § 10.2.1): `PL_CDR_LE`,
+/// 0x0003 — the parameter-list CDR in little-endian, the identifier CycloneDDS and the other
+/// implementations write for SPDP and SEDP data. The plain `CDR_LE` (0x0001) is refused by
+/// them before the list is read.
+pub const PL_CDR_LE: [u8; 4] = [0x00, 0x03, 0x00, 0x00]
+
+/// `PL_CDR_LE` followed by a parameter list ended by the sentinel: the SerializedPayload of a
+/// discovery sample.
 pub fn cdr_le_parameters(params: Vec<blood_rtps.Parameter>) -> Result<Vec<u8>, blood_rtps.Error> {
     let out: Vec<u8> = Vec.new<u8>()
-    out.push_bytes(b"\x00\x01\x00\x00")
+    out.push_bytes(PL_CDR_LE)
     let outcome: Result<(), blood_rtps.Error> = try { blood_rtps.encode_parameters(mut out, true, params.view_of())? }
     match outcome {
         .Ok(_) => .Ok(out),
@@ -73,17 +79,19 @@ pub fn cdr_le_parameters(params: Vec<blood_rtps.Parameter>) -> Result<Vec<u8>, b
     }
 }
 
-/// The parameter list of a SerializedPayload, in the byte order its encapsulation announces.
-/// A payload without a known encapsulation is an error; nothing is read from it.
+/// The parameter list of a SerializedPayload, in the byte order its encapsulation announces:
+/// `PL_CDR_LE`/`PL_CDR_BE` (0x0003, 0x0002) as the clause writes them, and the plain
+/// `CDR_LE`/`CDR_BE` (0x0001, 0x0000) a peer may write instead. Anything else is an error, and
+/// nothing is read from it.
 pub fn payload_parameters(payload: [u8], mut stats: blood_rtps.ParseStats) -> Result<Vec<blood_rtps.Parameter>, str> {
     if payload.len() < 4 {
         return .Err("payload shorter than the encapsulation header")
     }
-    let little = payload[1] == 1
-    let big = payload[1] == 0 && payload[0] == 0
-    if !little && !big {
+    let identifier = payload[0].to_u16() * 256 + payload[1].to_u16()
+    if identifier > 3 {
         return .Err("unknown encapsulation: ${blood_rtps.hex_text(payload[0..4])}")
     }
+    let little = identifier == 1 || identifier == 3
     let outcome: Result<Vec<blood_rtps.Parameter>, blood_rtps.Error> =
         blood_rtps.decode_parameter_list(payload[4..], little, mut stats)
     match outcome {

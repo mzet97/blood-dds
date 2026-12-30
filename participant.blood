@@ -148,6 +148,10 @@ pub struct Participant {
     /// Our SEDP readers, indexed by stream, one per remote SEDP writer.
     pub sedp_readers: Vec<SedpReader>
     pub stats: ParticipantStats
+    /// Why the last SEDP announcement was refused, with its first octets; empty when none was.
+    pub last_refusal: str
+    /// The last SEDP sample received, for the trace: its kind and its octets.
+    pub last_sedp: str
 }
 
 /// Opens a participant: the unicast ports of its domain and index, empty histories of
@@ -182,6 +186,8 @@ pub fn Participant.new(config: Config) -> Result<Participant, str> {
         sedp_writers: [blood_rtps.ReliableWriter.new(pub_writer, SEDP_HISTORY), blood_rtps.ReliableWriter.new(sub_writer, SEDP_HISTORY)],
         sedp_readers: Vec.new<SedpReader>(),
         stats: ParticipantStats { spdp_sent: 0, spdp_received: 0, sedp_sent: 0, sedp_received: 0, samples_received: 0, expired: 0 },
+        last_refusal: "",
+        last_sedp: "",
         config,
     })
 }
@@ -211,6 +217,7 @@ fn spdp_datagram_bytes(mut p: Participant) -> Result<Vec<u8>, blood_rtps.Error> 
     p.spdp_sn += 1
     let payload = spdp_payload(Participant.guid(p), p.metatraffic, p.default_unicast, p.config.lease_s, p.config.domain)?
     let m = blood_rtps.Message.new(header(p))
+    m.push(blood_rtps.Submessage.InfoDestination { guid_prefix: blood_rtps.GUID_PREFIX_UNKNOWN })
     m.push(blood_rtps.Submessage.Data {
         reader_id: blood_rtps.ENTITYID_SPDP_BUILTIN_PARTICIPANT_READER,
         writer_id: blood_rtps.ENTITYID_SPDP_BUILTIN_PARTICIPANT_WRITER,

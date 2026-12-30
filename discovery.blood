@@ -117,8 +117,11 @@ pub fn parse_participant(payload: [u8], mut stats: blood_rtps.ParseStats) -> Res
 }
 
 /// Reads an endpoint's announcement. A payload without the GUID, the topic or the type is
-/// refused. QoS policies that are absent have their specification defaults: BEST_EFFORT,
-/// VOLATILE, KEEP_LAST 1.
+/// refused, and so is a reliability kind that is not on the wire. A policy that is absent has
+/// the default of its kind of endpoint: a writer is RELIABLE unless it says otherwise, a reader
+/// BEST_EFFORT — CycloneDDS, RTI and Fast DDS all create their writers RELIABLE and their
+/// readers BEST_EFFORT, and CycloneDDS writes an endpoint whose QoS are all default without one
+/// policy. VOLATILE and KEEP_LAST 1 for both.
 pub fn parse_endpoint(payload: [u8], mut stats: blood_rtps.ParseStats) -> Result<EndpointData, str> {
     let outcome: Result<Vec<blood_rtps.Parameter>, str> = payload_parameters(payload, mut stats)
     let params = match outcome {
@@ -137,12 +140,26 @@ pub fn parse_endpoint(payload: [u8], mut stats: blood_rtps.ParseStats) -> Result
         .Some(t) => t,
         .None => return .Err("SEDP data without PID_TYPE_NAME"),
     }
-    let reliability = parameter_bytes(params, blood_rtps.PID_RELIABILITY) ?? []
+    let is_writer = is_writer_entity(guid.entity_id)
+    let reliability = parameter_bytes(params, blood_rtps.PID_RELIABILITY)
+    let reliable = match reliability {
+        .None => is_writer,
+        .Some(b) => {
+            let kind = if b.len() >= 4 { b[0].to_i32() } else { -1 }
+            if kind == RELIABILITY_RELIABLE {
+                true
+            } else if kind == RELIABILITY_BEST_EFFORT {
+                false
+            } else {
+                return .Err("PID_RELIABILITY: unknown kind $kind")
+            }
+        },
+    }
     let durability = parameter_bytes(params, blood_rtps.PID_DURABILITY) ?? []
     let history = parameter_bytes(params, blood_rtps.PID_HISTORY) ?? []
     let qos = Qos {
-        reliable: reliability.len() >= 4 && reliability[0] == 1,
-        transient_local: durability.len() >= 4 && durability[0] == 1,
+        reliable,
+        transient_local: durability.len() >= 4 && durability[0].to_i32() == DURABILITY_TRANSIENT_LOCAL,
         depth: if history.len() >= 8 {
             let d = history[4].to_u32() | (history[5].to_u32() << 8) | (history[6].to_u32() << 16) | (history[7].to_u32() << 24)
             if d == 0 { 1 } else { d }
@@ -155,7 +172,7 @@ pub fn parse_endpoint(payload: [u8], mut stats: blood_rtps.ParseStats) -> Result
         topic,
         type_name,
         qos,
-        is_writer: is_writer_entity(guid.entity_id),
+        is_writer,
         unicast: parameter_locators(params, blood_rtps.PID_UNICAST_LOCATOR),
     })
 }

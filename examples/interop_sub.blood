@@ -1,0 +1,177 @@
+namespace blood_dds_examples.interop_sub
+
+// The subscriber side of the interoperability contract (master prompt § 7.1): a Blood
+// participant that reads `InteropTestMessage` samples from a CycloneDDS writer and checks
+// what the Rust `interop_sub.rs` checks — the count, the ids in order, `value == id * 10`,
+// `text == "hello"`, no duplicates, the marker last — and decodes every sample as the type.
+// `interop.blood` lists the variables and the exit status.
+//
+//   DDS_TIMEOUT_MS       give up after              (default 30000)
+//   DDS_ALLOW_RESTART    1: a second writer may finish the set once the first one's participant
+//                        is gone — its lease ended or it withdrew (default 0: a sample from a
+//                        second writer is a rejection)
+//
+// Exit status: 0 when the marker arrived after exactly `DDS_PUB_COUNT` well-formed samples,
+// 1 on a mismatch, a timeout or a rejected sample, 2 on bad configuration.
+
+/// What one run has seen.
+struct Progress {
+    /// The ids in the order they arrived.
+    ids: Vec<i32>
+    /// The writer every sample must come from.
+    writer: Option<blood_rtps.Guid>
+    duplicates: u64
+    /// Why samples were rejected.
+    rejections: Vec<str>
+    marker: bool
+    /// How many times a new writer took over after the previous one was forgotten.
+    restarts: u64
+}
+
+/// Checks one decoded sample against the contract; the marker ends the run. `previous_gone` is
+/// true when the participant of the writer so far is no longer known.
+fn take_sample(mut s: Progress, sample: blood_dds.Sample<blood_dds_examples.types.TestMessage>, allow_restart: bool, previous_gone: bool, expired: u64) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let from = sample.info.publication_handle
+    match s.writer {
+        .None => {
+            s.writer = .Some(from)
+            blood_dds_examples.interop.say("interop_sub: writer ${blood_rtps.Guid.text(from)} participant ${blood_dds_examples.interop.participant_text(from)}")?
+        },
+        .Some(g) => {
+            if g != from {
+                if allow_restart && previous_gone {
+                    s.restarts += 1
+                    s.writer = .Some(from)
+                    blood_dds_examples.interop.say("interop_sub: restart: writer ${blood_rtps.Guid.text(g)} participant ${blood_dds_examples.interop.participant_text(g)} forgotten ($expired expiry so far); writer ${blood_rtps.Guid.text(from)} participant ${blood_dds_examples.interop.participant_text(from)} took over")?
+                } else {
+                    s.rejections.push("a sample from a second writer ${blood_rtps.Guid.text(from)}")
+                }
+            }
+        },
+    }
+    let m = sample.data
+    if m.id == -1 {
+        s.marker = true
+        if m.value != -1 || m.text != "done" {
+            s.rejections.push("the marker carries value ${m.value} and text ${m.text}")
+        }
+        return
+    }
+    let expected = s.ids.len().to_i32()
+    if m.id == expected {
+        s.ids.push(m.id)
+    } else if m.id < expected {
+        s.duplicates += 1
+    } else {
+        s.rejections.push("id ${m.id} after id ${expected - 1}")
+        s.ids.push(m.id)
+    }
+    if m.value != m.id * 10 {
+        s.rejections.push("id ${m.id} carries value ${m.value}")
+    }
+    if m.text != "hello" {
+        s.rejections.push("id ${m.id} carries text ${m.text}")
+    }
+    blood_dds_examples.interop.say("#${s.ids.len()} id=${m.id} value=${m.value} text=${m.text}")?
+}
+
+fn run() -> u8 needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    let cfg = match blood_dds_examples.interop.config() {
+        .Ok(c) => c,
+        .Err(m) => {
+            blood_dds_examples.interop.complain("interop_sub", m)
+            return 2u8
+        },
+    }
+    let timeout_ms = match blood_dds_examples.interop.env_number("DDS_TIMEOUT_MS", 30000) {
+        .Ok(t) => t,
+        .Err(m) => {
+            blood_dds_examples.interop.complain("interop_sub", m)
+            return 2u8
+        },
+    }
+    let allow_restart = blood_dds_examples.interop.env_flag("DDS_ALLOW_RESTART")
+    let p = match blood_dds_examples.interop.participant(cfg) {
+        .Ok(opened) => opened,
+        .Err(m) => {
+            blood_dds_examples.interop.complain("interop_sub", m)
+            return 1u8
+        },
+    }
+    defer blood_dds.DomainParticipant.close(move p)
+    let topic = blood_dds.Topic.new<blood_dds_examples.types.TestMessage>(cfg.topic.clone())
+    let reader = match blood_dds.DomainParticipant.create_reader<blood_dds_examples.types.TestMessage>(mut p, move topic, blood_dds_examples.interop.qos(cfg)) {
+        .Ok(r) => r,
+        .Err(m) => {
+            blood_dds_examples.interop.complain("interop_sub", m)
+            return 1u8
+        },
+    }
+    blood_dds_examples.interop.say("interop_sub: domain ${cfg.domain} topic \"${cfg.topic}\" type ${blood_dds_examples.types.INTEROP_TYPE_NAME} waiting for ${cfg.count} samples and the marker")?
+    let deadline = std.sys.Clock.now() + timeout_ms * 1000000
+    let s = Progress { ids: [], writer: .None, duplicates: 0, rejections: [], marker: false, restarts: 0 }
+    let over = false
+    while !over {
+        // Known before the samples are taken: whether the writer so far is still there.
+        let previous_gone = match s.writer {
+            .None => false,
+            .Some(g) => blood_dds_examples.interop.writer_gone(p, g),
+        }
+        let expired = p.core.stats.expired
+        match blood_dds.DomainParticipant.take<blood_dds_examples.types.TestMessage>(mut p, reader) {
+            .Ok(samples) => {
+                for sample in samples {
+                    take_sample(mut s, sample, allow_restart, previous_gone, expired)?
+                }
+            },
+            .Err(m) => {
+                s.rejections.push("cannot decode a sample: $m")
+                s.marker = true
+            },
+        }
+        if s.marker || std.sys.Clock.now() > deadline {
+            over = true
+        } else {
+            match blood_dds_examples.interop.pause(mut p, 100) {
+                .Ok(_) => (),
+                .Err(m) => {
+                    blood_dds_examples.interop.complain("interop_sub", m)
+                    return 1u8
+                },
+            }
+            if blood_dds_examples.interop.tracing() {
+                if blood_dds_examples.interop.refusal(p).len() > 0 {
+                    blood_dds_examples.interop.complain("interop_sub", "last sedp: ${blood_dds_examples.interop.last_sedp(p)}")
+                }
+                if blood_dds_examples.interop.last_sedp(p).len() > 0 {
+                    blood_dds_examples.interop.complain("interop_sub", "last sedp: ${blood_dds_examples.interop.last_sedp(p)}")
+                }
+                blood_dds_examples.interop.complain("interop_sub", blood_dds_examples.interop.counters(p, blood_dds.Participant.matched(p.core, reader.guid)))
+            }
+        }
+    }
+    let complete = s.marker && s.ids.len() == cfg.count && s.duplicates == 0 && s.rejections.len() == 0
+    if complete {
+        blood_dds_examples.interop.say("OK: received all ${cfg.count} samples (${s.restarts} restart(s))")?
+        0u8
+    } else {
+        if s.marker {
+            blood_dds_examples.interop.complain("interop_sub", "MISMATCH: expected ${cfg.count}, got ${s.ids.len()}, ${s.duplicates} duplicate(s), ${s.rejections.len()} rejection(s)")
+        } else {
+            blood_dds_examples.interop.complain("interop_sub", "TIMEOUT: received ${s.ids.len()} of ${cfg.count} without the marker")
+        }
+        for r in s.rejections {
+            blood_dds_examples.interop.complain("interop_sub", r)
+        }
+        1u8
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Env } {
+    try { run()? } catch {
+        e => {
+            std.sys.Stdio.eprintln("interop_sub: $e")
+            1u8
+        },
+    }
+}

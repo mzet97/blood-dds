@@ -13,6 +13,7 @@ fn sedp_data(mut p: Participant, mut out: Vec<Pending>, writer: blood_rtps.Guid,
         .None => return,
     }
     p.stats.sedp_received += 1
+    p.last_sedp = "kind $kind: ${blood_rtps.hex_text(payload)}"
     let stream = p.sedp_readers[k].stream
     let meta = metatraffic_of(p, writer.prefix)
     let actions = p.sedp_readers[k].state.on_change(sn, payload.to_vec(), kind)
@@ -38,7 +39,11 @@ fn apply_endpoint(mut p: Participant, mut out: Vec<Pending>, payload: Vec<u8>, k
     let stats = blood_rtps.ParseStats.new()
     let data = match parse_endpoint(payload.view_of(), mut stats) {
         .Ok(d) => d,
-        .Err(_) => return,
+        .Err(msg) => {
+            let shown = if payload.len() < 64 { payload.len() } else { 64 }
+            p.last_refusal = "$msg (${payload.len()} octets): ${blood_rtps.hex_text(payload[0..shown])}"
+            return
+        },
     }
     if data.guid.prefix == p.config.prefix {
         return

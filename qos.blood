@@ -3,13 +3,15 @@ namespace blood_dds
 // The QoS this milestone offers and requests (DDS 1.4 § 2.2.3): reliability, durability and a
 // history depth. Any other policy is refused by name when it is requested.
 
-/// Values of ReliabilityQosPolicyKind on the wire.
-pub const RELIABILITY_BEST_EFFORT: i32 = 0
-pub const RELIABILITY_RELIABLE: i32 = 1
-/// Values of DurabilityQosPolicyKind on the wire.
+/// Values of ReliabilityQosPolicyKind on the wire (RTPS 2.5, PID_RELIABILITY): BEST_EFFORT is 1
+/// and RELIABLE is 2 — one above the values of the DDS API, which is what every implementation
+/// writes; CycloneDDS reads `kind - 1` and refuses anything else.
+pub const RELIABILITY_BEST_EFFORT: i32 = 1
+pub const RELIABILITY_RELIABLE: i32 = 2
+/// Values of DurabilityQosPolicyKind on the wire, the same as in the API.
 pub const DURABILITY_VOLATILE: i32 = 0
 pub const DURABILITY_TRANSIENT_LOCAL: i32 = 1
-/// Values of HistoryQosPolicyKind on the wire.
+/// Values of HistoryQosPolicyKind on the wire, the same as in the API.
 pub const HISTORY_KEEP_LAST: i32 = 0
 
 /// Reliability, durability and history of one endpoint.

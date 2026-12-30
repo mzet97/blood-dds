@@ -3,18 +3,18 @@ Lock {
     LockedDep {
       name: "blood_cdr"
       url: "file:///mnt/d/TI/git/blood-cdr"
-      version: "0.1.0"
+      version: "0.1.1"
       ref: "refs/heads/main"
-      commit: "cfa10573c63412bd0585342ae9963b0c96db1b1f"
-      hash: "blake3:784ef6b6162829a1de83ddf56561ed6badc38ee210308accc37c4efcd261202d"
+      commit: "f8ea2f463566809a5fde30686d2c30b55bc75e97"
+      hash: "blake3:1c37fd662ec431cfaa0d218b023385eb11d60dd404664b90c0511c7544bef6ed"
     }
     LockedDep {
       name: "blood_rtps"
       url: "file:///mnt/d/TI/git/blood-rtps"
       version: "0.2.0"
       ref: "refs/heads/main"
-      commit: "b40d3c6fa0003ba416dc72b06cbe97c7af8889ed"
-      hash: "blake3:037ee8e4f3fddd6e7a7f812eeebcdf99d7486f3ba4dc617744d3a5088eb92ee5"
+      commit: "ae383faf0e615956cc8d99ed598fea1916fb8b0d"
+      hash: "blake3:99efee32e7f29592dc639b7f871af770096aa3872705ed8da06bbe739b4a5f63"
     }
     LockedDep {
       name: "blood_udp"

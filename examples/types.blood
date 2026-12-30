@@ -110,3 +110,96 @@ test "a string above the bound is refused before anything goes on the wire" {
         .Err(_) => assert false,
     }
 }
+
+/// The name the Rust side announces for the interop type (`DdsType::type_name` in
+/// `interop_pub.rs` of the pinned commit), and the name the Blood side announces as well:
+/// the two sides match by topic name and type name.
+pub const INTEROP_TYPE_NAME: str = "InteropTestMessage"
+
+impl blood_dds.TypeSupport for TestMessage {
+    fn type_name() -> str {
+        INTEROP_TYPE_NAME
+    }
+    fn encode(value: TestMessage) -> Result<Vec<u8>, str> {
+        let bytes: Result<Vec<u8>, blood_cdr.Error> = try { encode_test(.LittleEndian, value.id, value.value, value.text)? }
+        blood_dds.or_cdr_text(move bytes)
+    }
+    fn decode(bytes: Vec<u8>) -> Result<TestMessage, str> {
+        blood_dds.or_cdr_text(move decode_test(bytes))
+    }
+}
+
+/// The name a publisher announces when the matrix asks for a type that does not match
+/// (`DDS_TYPE=other`): same octets on the wire, another type name, so a reader of
+/// `InteropTestMessage` must not match it.
+pub const OTHER_TYPE_NAME: str = "OtherTestMessage"
+
+/// The same members as `TestMessage`, under another name: matching is by type name, not by
+/// layout, and this is the type that proves it.
+pub struct OtherMessage {
+    pub id: i32
+    pub value: i32
+    pub text: str
+}
+
+impl blood_dds.TypeSupport for OtherMessage {
+    fn type_name() -> str {
+        OTHER_TYPE_NAME
+    }
+    fn encode(value: OtherMessage) -> Result<Vec<u8>, str> {
+        let bytes: Result<Vec<u8>, blood_cdr.Error> = try { encode_test(.LittleEndian, value.id, value.value, value.text)? }
+        blood_dds.or_cdr_text(move bytes)
+    }
+    fn decode(bytes: Vec<u8>) -> Result<OtherMessage, str> {
+        blood_dds.or_cdr_text(move decode_other(bytes))
+    }
+}
+
+fn decode_other(payload: [u8]) -> Result<OtherMessage, blood_cdr.Error> {
+    try {
+        let r = blood_cdr.Reader.new(payload)?
+        let id = r.read_i32()?
+        let value = r.read_i32()?
+        let text = r.read_string(TEXT_BOUND)?
+        OtherMessage { id, value, text }
+    }
+}
+
+test "the two interop types share their octets and differ in name" {
+    assert name_of<blood_dds_examples.types.TestMessage>() != name_of<blood_dds_examples.types.OtherMessage>()
+    assert name_of<blood_dds_examples.types.OtherMessage>() == "OtherTestMessage"
+    assert name_of<blood_dds_examples.types.TestMessage>() == "InteropTestMessage"
+    let t = blood_dds_examples.types.TestMessage { id: 3, value: 30, text: "hello" }
+    let o = blood_dds_examples.types.OtherMessage { id: 3, value: 30, text: "hello" }
+    let te = match encode_of(t) {
+        .Ok(b) => b,
+        .Err(_) => {
+            assert false
+            Vec.new<u8>()
+        },
+    }
+    let oe = match encode_of(o) {
+        .Ok(b) => b,
+        .Err(_) => {
+            assert false
+            Vec.new<u8>()
+        },
+    }
+    assert std.bytes.eq(te, oe) && te.len() == 22
+    match decode_of<blood_dds_examples.types.OtherMessage>(oe) {
+        .Ok(back) => assert back.id == 3 && back.value == 30 && back.text == "hello",
+        .Err(_) => assert false,
+    }
+}
+
+fn name_of<T: blood_dds.TypeSupport>() -> str {
+    T.type_name()
+}
+
+fn encode_of<T: blood_dds.TypeSupport>(value: T) -> Result<Vec<u8>, str> {
+    T.encode(value)
+}
+
+fn decode_of<T: blood_dds.TypeSupport>(bytes: Vec<u8>) -> Result<T, str> {
+    T.decode(bytes)
+}

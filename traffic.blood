@@ -61,6 +61,7 @@ fn emit(p: Participant, pendings: Vec<Pending>) -> Vec<Datagram> {
             }
         }
         let m = blood_rtps.Message.new(header(p))
+        m.push(blood_rtps.Submessage.InfoDestination { guid_prefix: destination_prefix(p, d) })
         let outcome: Result<(), blood_rtps.Error> = try {
             let k = 0
             for i in 0..pendings.len() {
@@ -86,4 +87,24 @@ fn emit(p: Participant, pendings: Vec<Pending>) -> Vec<Datagram> {
         out.push(Datagram { to: d, bytes })
     }
     out
+}
+
+/// The participant a locator belongs to, by the locators it announced; the unknown
+/// destination when no known participant announced it. Every message starts with this
+/// name (§ 8.3.5.3): a peer routes an ACKNACK or a HEARTBEAT by it, and drops what was
+/// addressed to another.
+fn destination_prefix(p: Participant, to: blood_rtps.Locator) -> blood_rtps.GuidPrefix {
+    for r in p.remotes {
+        for l in r.data.metatraffic {
+            if l == to {
+                return r.data.guid.prefix
+            }
+        }
+        for l in r.data.default_unicast {
+            if l == to {
+                return r.data.guid.prefix
+            }
+        }
+    }
+    blood_rtps.GUID_PREFIX_UNKNOWN
 }

@@ -109,7 +109,7 @@ test "key payloads, invalid DATA and unknown submessages are not samples" {
     }
 }
 
-test "two writers send samples over loopback; the reader decodes both in order" {
+test "two writers send samples over loopback; the reader decodes both, each sample by its own number" {
     provide { std.sys.Host } {
         let lb = std.sys.Ipv4Addr.LOCALHOST
         let reader = std.sys.bind_udp(std.sys.SocketAddr.v4(lb, 0))?
@@ -145,10 +145,14 @@ test "two writers send samples over loopback; the reader decodes both in order" 
             assert blood_udp.recv_all(reader, mut buf, 65507, mut packets)? == 0
         }
         assert packets.len() == 10
-        let tests: Vec<i32> = []
-        let seen_sensors: Vec<(i32, i32)> = []
-        let last_test_sn: u64 = 0
-        let last_sensor_sn: u64 = 0
+        // UDP promises no order of arrival — on the mirrored network of WSL2 ten datagrams sent
+        // back to back do get reordered — so each sample is placed by its own number, and what
+        // is checked is that each writer's numbers are exactly 1..5 with the sample that
+        // number carries.
+        let tests: Vec<i32> = [0, 0, 0, 0, 0]
+        let seen_sensors: Vec<(i32, i32)> = [(0, 0), (0, 0), (0, 0), (0, 0), (0, 0)]
+        let test_count: u64 = 0
+        let sensor_count: u64 = 0
         for p in packets {
             let stats = blood_rtps.ParseStats.new()
             match blood_dds.incoming(buf.view_range(p.offset, p.offset + p.len), mut stats) {
@@ -156,27 +160,27 @@ test "two writers send samples over loopback; the reader decodes both in order" 
                     assert samples.len() == 1
                     let s = samples[0]
                     assert stats.malformed == 0 && stats.invalid_submessages == 0
+                    let sn = s.writer_sn.to_u64() ?? 0
+                    assert sn >= 1 && sn <= 5
                     if s.writer.entity_id == test_writer {
-                        assert s.writer_sn.to_u64() == .Some(last_test_sn + 1)
-                        last_test_sn += 1
+                        test_count += 1
                         let r = blood_cdr.Reader.new(s.payload)?
                         let id = r.read_i32()?
                         let value = r.read_i32()?
                         let text = r.read_string(64)?
                         assert value == id * 10 && text == "hello"
-                        tests.push(id)
+                        tests[sn - 1] = id
                     } else {
                         assert s.writer.entity_id == sensor_writer
-                        assert s.writer_sn.to_u64() == .Some(last_sensor_sn + 1)
-                        last_sensor_sn += 1
+                        sensor_count += 1
                         let r = blood_cdr.Reader.new(s.payload)?
-                        seen_sensors.push((r.read_i32()?, r.read_i32()?))
+                        seen_sensors[sn - 1] = (r.read_i32()?, r.read_i32()?)
                     }
                 },
                 .Err(_) => assert false,
             }
         }
-        assert tests.len() == 5 && seen_sensors.len() == 5
+        assert test_count == 5 && sensor_count == 5
         for i in 0..5 {
             assert tests[i] == i.to_i32() && seen_sensors[i] == sensors[i]
         }

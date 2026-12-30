@@ -74,7 +74,8 @@ fn is_remote(p: Participant, guid: blood_rtps.Guid) -> bool {
     false
 }
 
-/// Handles a datagram from `from`.
+/// Handles a datagram from `from`. An INFO_DST naming another participant ends the datagram
+/// there: what follows was not addressed to this one (§ 8.3.5.3).
 pub fn Participant.on_datagram(mut p: Participant, move bytes: Vec<u8>, from: blood_rtps.Locator) -> Vec<Datagram> {
     let stats = blood_rtps.ParseStats.new()
     let outcome: Result<blood_rtps.Message, blood_rtps.Error> = try { blood_rtps.decode(bytes, mut stats)? }
@@ -88,9 +89,18 @@ pub fn Participant.on_datagram(mut p: Participant, move bytes: Vec<u8>, from: bl
     let pendings: Vec<Pending> = Vec.new<Pending>()
     let raw: Vec<Datagram> = Vec.new<Datagram>()
     let src = m.header.guid_prefix
+    let for_me = true
     for i in 0..m.submessages.len() {
+        if !for_me {
+            break
+        }
         match m.submessages[i] {
             .InfoSource { guid_prefix, .. } => src = guid_prefix,
+            .InfoDestination { guid_prefix } => {
+                if guid_prefix != blood_rtps.GUID_PREFIX_UNKNOWN && guid_prefix != p.config.prefix {
+                    for_me = false
+                }
+            },
             .Data { reader_id, writer_id, writer_sn, inline_qos, payload: .Some(pl), .. } =>
                 on_data(mut p, mut pendings, mut raw, src, reader_id, writer_id, writer_sn.to_u64() ?? 0, inline_qos, pl.bytes, from),
             .Heartbeat { reader_id, writer_id, first_sn, last_sn, count, .. } =>
