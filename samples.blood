@@ -13,7 +13,9 @@ fn pad_to_four(move payload: Vec<u8>) -> Vec<u8> {
     payload
 }
 
-/// Where the readers matched with local endpoint `i` receive user data, each locator once.
+/// Where the readers matched with local endpoint `i` receive user data, each locator once. The
+/// HEARTBEAT that follows a write goes there too: after the data on the same way, so it cannot
+/// be taken before the data is, and small enough to travel in the last datagram.
 fn reader_locators(p: Participant, i: u64) -> Vec<blood_rtps.Locator> {
     let out: Vec<blood_rtps.Locator> = Vec.new<blood_rtps.Locator>()
     for g in p.endpoints[i].matches {
@@ -30,7 +32,7 @@ fn reader_locators(p: Participant, i: u64) -> Vec<blood_rtps.Locator> {
 }
 
 /// The metatraffic locators of the participants whose readers are matched with the local
-/// writer `i`: where its HEARTBEATs go (§ 8.4.7.4).
+/// writer `i`: where its periodic HEARTBEATs go (§ 8.4.7.4).
 fn writer_metatraffic(p: Participant, i: u64) -> Vec<blood_rtps.Locator> {
     let out: Vec<blood_rtps.Locator> = Vec.new<blood_rtps.Locator>()
     for g in p.endpoints[i].matches {
@@ -45,8 +47,8 @@ fn writer_metatraffic(p: Participant, i: u64) -> Vec<blood_rtps.Locator> {
 
 /// Writes a sample from `writer` to every matched reader. A RELIABLE writer keeps the sample
 /// for retransmission, sends it — as DATA_FRAGs when it does not fit one datagram (§ 8.4.14.1)
-/// — to the readers and a HEARTBEAT after it; a BEST_EFFORT writer sends the sample, in
-/// fragments too when it must, and keeps nothing.
+/// — to the readers and a HEARTBEAT after it, on the same way; a BEST_EFFORT writer sends the
+/// sample, in fragments too when it must, and keeps nothing.
 pub fn Participant.write(mut p: Participant, writer: blood_rtps.Guid, move payload: Vec<u8>) -> Result<Vec<Datagram>, str> {
     let i = match Participant.endpoint(p, writer) {
         .Some(i) => i,
@@ -59,13 +61,7 @@ pub fn Participant.write(mut p: Participant, writer: blood_rtps.Guid, move paylo
     let pendings: Vec<Pending> = Vec.new<Pending>()
     if p.endpoints[i].qos.reliable {
         let (sn, actions) = p.endpoints[i].writer.write(padded)
-        for a in move actions {
-            if carries_payload(a) {
-                queue_to_each(mut pendings, [a], reader_locators(p, i), p.endpoints[i].writer)
-            } else {
-                queue_to_each(mut pendings, [a], writer_metatraffic(p, i), p.endpoints[i].writer)
-            }
-        }
+        queue_to_each(mut pendings, move actions, reader_locators(p, i), p.endpoints[i].writer)
     } else {
         // Best effort: the DATA goes out as it is, to every matched reader; nothing is kept.
         p.endpoints[i].last_sn += 1

@@ -8,15 +8,17 @@ namespace blood_dds_examples.large_pub
 //   DDS_PAYLOAD_BYTES   octets of payload per sample           (default 5000, 1 to 1048576)
 //   DDS_PUB_COUNT       samples before the marker              (default 3)
 //   DDS_DURABILITY      volatile or transient-local            (default volatile)
-//   DDS_MATCH_MS        how long to wait for a reader          (default 15000)
+//   DDS_MATCH_MS        how long to wait for a reader          (default 15000; 0: do not wait —
+//                       the samples are written at once, and the history of a TRANSIENT_LOCAL
+//                       writer is what a reader that comes later gets)
 //   DDS_INTERVAL_MS     between two samples                    (default 200: a large sample is
 //                       many datagrams, and the reader's re-assembly takes a moment)
 //   DDS_HOLD_MS         how long to keep running after the marker (default 3000): a late
 //                       reader of a TRANSIENT_LOCAL writer gets its history in this window
 //
 // The marker is the sample with id -1 and no payload. Exit status: 0 when the samples and the
-// marker were written after a reader matched, 1 when no reader matched in time or a write
-// failed, 2 on bad configuration.
+// marker were written — after a reader matched, unless DDS_MATCH_MS is 0 —, 1 when no reader
+// matched in time or a write failed, 2 on bad configuration.
 
 fn run() -> u8 needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
     let cfg = match blood_dds_examples.interop.config() {
@@ -76,11 +78,15 @@ fn run() -> u8 needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, 
     }
     let fragments = blood_rtps.fragment_count(bytes + 12, blood_dds.FRAGMENT_SIZE)
     blood_dds_examples.interop.say("large_pub: domain ${cfg.domain} topic \"${cfg.topic}\" type ${blood_dds_examples.types.LARGE_TYPE_NAME} ${cfg.count} samples of $bytes octets in $fragments DATA_FRAGs each, ${blood_dds.Qos.text(blood_dds_examples.interop.qos(cfg))}")?
-    if !blood_dds.DomainParticipant.wait_for_writer(mut p, writer, match_ms * 1000000) {
+    if match_ms > 0 && !blood_dds.DomainParticipant.wait_for_writer(mut p, writer, match_ms * 1000000) {
         blood_dds_examples.interop.complain("large_pub", "TIMEOUT: no reader matched within ${match_ms} ms")
         return 1u8
     }
-    blood_dds_examples.interop.say("large_pub: matched a reader")?
+    if match_ms > 0 {
+        blood_dds_examples.interop.say("large_pub: matched a reader")?
+    } else {
+        blood_dds_examples.interop.say("large_pub: DDS_MATCH_MS is 0 — writing without waiting for a reader")?
+    }
     let i: u64 = 0
     while i < cfg.count {
         let id = i.to_i32()

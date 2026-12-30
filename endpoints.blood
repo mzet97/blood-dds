@@ -152,7 +152,10 @@ fn pair_matches(p: Participant, i: u64, j: u64) -> bool {
 /// Matches local endpoint `i` with remote endpoint `j` if they belong together. A remote
 /// writer gets a reception state in our reader, reliable when both ends are. A remote reader
 /// gets a proxy in our writer, sent nothing from before the match unless the writer is
-/// TRANSIENT_LOCAL, and a HEARTBEAT saying the writer is there.
+/// TRANSIENT_LOCAL; a reliable VOLATILE writer greets it with a HEARTBEAT saying so — empty,
+/// from where the reader starts — on the way its data will take. A TRANSIENT_LOCAL writer
+/// sends nothing: the reader asks for the history when it is ready (CycloneDDS, on the first
+/// HEARTBEAT it sees, drops everything below the last number as not for a late reader).
 fn match_pair(mut p: Participant, i: u64, j: u64) -> Vec<Pending> {
     let out: Vec<Pending> = Vec.new<Pending>()
     if !pair_matches(p, i, j) {
@@ -169,10 +172,14 @@ fn match_pair(mut p: Participant, i: u64, j: u64) -> Vec<Pending> {
     p.endpoints[i].writer.add_reader(remote)
     if !p.endpoints[i].qos.transient_local {
         p.endpoints[i].writer.reader_starts_from(remote, from)
-    }
-    if p.endpoints[i].qos.reliable {
-        let beats = p.endpoints[i].writer.on_timer()
-        queue_to_each(mut out, beats, metatraffic_of(p, remote.prefix), p.endpoints[i].writer)
+        if p.endpoints[i].qos.reliable {
+            let greet = p.endpoints[i].writer.greet(remote)
+            let own = match user_locator_of(p, remote) {
+                .Some(l) => single(l),
+                .None => metatraffic_of(p, remote.prefix),
+            }
+            queue_to_each(mut out, [greet], own, p.endpoints[i].writer)
+        }
     }
     out
 }

@@ -248,8 +248,11 @@ test "two participants find each other by unicast, match a writer with a reader,
     assert l.a.remote_endpoints[0].data.topic == "T" && l.a.remote_endpoints[0].data.type_name == "Ty"
     assert !l.a.remote_endpoints[0].data.is_writer
     let out = a_write(mut l, 1)
-    // A DATA to the reader's locator and a HEARTBEAT to the metatraffic one.
-    assert out.len() == 2
+    // A DATA and the HEARTBEAT after it, to the reader's locator, in one datagram.
+    assert out.len() == 1
+    let kinds_out = kinds(out[0].bytes)?
+    assert kinds_out.len() == 2 && kinds_out[0] == 0x15 && kinds_out[1] == 0x07
+    assert out[0].to == l.b.default_unicast
     send_all(mut l.net, 1, out)
     pump(mut l)
     let got = b_take(mut l)
@@ -287,15 +290,27 @@ test "the first SEDP announcement lost is repaired: the HEARTBEAT asks and the h
     assert got.len() == 1 && is_sample(got[0].payload, 1)
 }
 
-test "a reliable sample lost is repaired after the HEARTBEAT; under BEST_EFFORT the same loss is final" {
-    let l = discovered(blood_dds.Qos.reliable())
+test "a reliable sample lost is repaired after the next HEARTBEAT — the period's or the next write's; under BEST_EFFORT the same loss is final" {
+    let l = discovered(ok_q(move blood_dds.Qos.with_depth(blood_dds.Qos.reliable(), 4)))
     let out = a_write(mut l, 5)
-    // The DATA is lost; the HEARTBEAT reaches the reader, which asks for the sample.
+    // The DATA and the HEARTBEAT after it travel in one datagram: both are lost, and nothing
+    // asks for the sample until a HEARTBEAT says it exists.
+    assert out.len() == 1
     send_losing(mut l.net, 1, out, 0)
     pump(mut l)
+    assert b_take(mut l).len() == 0
+    // One HEARTBEAT period later the reader learns of the sample, asks for it, and gets it.
+    tick(mut l)
     let got = b_take(mut l)
     assert got.len() == 1 && got[0].sn == 1 && is_sample(got[0].payload, 5)
     assert l.net.stats.lost == 1 && l.b.stats.samples_received == 1
+    // A second sample lost the same way is asked for at once: the HEARTBEAT of the next write
+    // tells of both, and the reader delivers them in order.
+    send_losing(mut l.net, 1, a_write(mut l, 7), 0)
+    send_all(mut l.net, 1, a_write(mut l, 8))
+    pump(mut l)
+    let both = b_take(mut l)
+    assert both.len() == 2 && both[0].sn == 2 && is_sample(both[0].payload, 7) && both[1].sn == 3 && is_sample(both[1].payload, 8)
     // Best effort on both ends: a DATA alone, and nothing asks for it.
     let m = discovered(blood_dds.Qos.best_effort())
     let be = a_write(mut m, 6)

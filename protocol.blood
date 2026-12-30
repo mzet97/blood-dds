@@ -72,9 +72,11 @@ fn on_gap(mut p: Participant, mut out: Vec<Pending>, src: blood_rtps.GuidPrefix,
 }
 
 /// An ACKNACK for one of our writers — SEDP or user: the writer answers with what the reader
-/// lacks and, for what it will not get, a GAP. A user writer's retransmissions go to the
-/// reader's own locator; everything else to its participant's metatraffic locators. The
-/// readerId of an ACKNACK is the reader that sent it; the writerId, our writer.
+/// lacks and, for what it will not get, a GAP. A user writer's answer goes to the reader's
+/// own locator — the DATA, the DATA_FRAGs of a repair, and the HEARTBEAT or HEARTBEAT_FRAG
+/// after them on the same way, so that the HEARTBEAT cannot be taken before the fragments
+/// it tells of; to the participant's metatraffic locators when the reader's locator is not
+/// known. The readerId of an ACKNACK is the reader that sent it; the writerId, our writer.
 fn on_acknack(mut p: Participant, mut out: Vec<Pending>, src: blood_rtps.GuidPrefix, reader_id: blood_rtps.EntityId, writer_id: blood_rtps.EntityId, reader_sn_state: blood_rtps.SequenceNumberSet, count: u32) {
     if src == p.config.prefix {
         return
@@ -94,15 +96,7 @@ fn on_acknack(mut p: Participant, mut out: Vec<Pending>, src: blood_rtps.GuidPre
                         .None => meta,
                     }
                     let actions = p.endpoints[i].writer.on_acknack(reader, reader_sn_state, count)
-                    // The DATA — or the DATA_FRAGs of a repair in fragments — goes to the
-                    // reader itself; the HEARTBEAT_FRAG and the HEARTBEAT to its metatraffic.
-                    for a in move actions {
-                        if carries_payload(a) {
-                            queue_to_each(mut out, [a], own, p.endpoints[i].writer)
-                        } else {
-                            queue_to_each(mut out, [a], meta, p.endpoints[i].writer)
-                        }
-                    }
+                    queue_to_each(mut out, move actions, own, p.endpoints[i].writer)
                 }
             },
             .None => (),
@@ -136,8 +130,8 @@ fn on_heartbeat_frag(mut p: Participant, mut out: Vec<Pending>, src: blood_rtps.
 }
 
 /// A NACK_FRAG for one of our user writers (§ 8.3.8.12, Table 8.50): the fragments the reader
-/// lacks are sent again, to the reader's own locator as a retransmission is, and the
-/// HEARTBEAT_FRAG that follows to its participant's metatraffic locators.
+/// lacks are sent again to the reader's own locator, the HEARTBEAT_FRAG that follows on the
+/// same way; to the participant's metatraffic locators when the reader's locator is not known.
 fn on_nackfrag(mut p: Participant, mut out: Vec<Pending>, src: blood_rtps.GuidPrefix, reader_id: blood_rtps.EntityId, writer_id: blood_rtps.EntityId, sn: u64, fragment_number_state: blood_rtps.FragmentNumberSet, count: u32) {
     if src == p.config.prefix || writer_id.is_builtin() {
         return
@@ -152,13 +146,7 @@ fn on_nackfrag(mut p: Participant, mut out: Vec<Pending>, src: blood_rtps.GuidPr
                     .None => meta,
                 }
                 let actions = p.endpoints[i].writer.on_nackfrag(reader, sn, fragment_number_state, count)
-                for a in move actions {
-                    if carries_payload(a) {
-                        queue_to_each(mut out, [a], own, p.endpoints[i].writer)
-                    } else {
-                        queue_to_each(mut out, [a], meta, p.endpoints[i].writer)
-                    }
-                }
+                queue_to_each(mut out, move actions, own, p.endpoints[i].writer)
             }
         },
         .None => (),

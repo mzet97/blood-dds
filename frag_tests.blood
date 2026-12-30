@@ -63,6 +63,119 @@ fn count_kind(datagrams: Vec<blood_dds.Datagram>, id: u8) -> u64 fails { blood_r
     n
 }
 
+/// A HEARTBEAT in a datagram: its writer, its range, the reader it is for (unknown: every
+/// reader), and where the datagram went.
+@derive(Copy)
+struct Beat {
+    writer: blood_rtps.EntityId
+    first: blood_rtps.SequenceNumber
+    last: blood_rtps.SequenceNumber
+    reader: blood_rtps.EntityId
+    to: blood_rtps.Locator
+}
+
+fn beats(datagrams: Vec<blood_dds.Datagram>) -> Vec<Beat> fails { blood_rtps.Error } {
+    let stats = blood_rtps.ParseStats.new()
+    let out: Vec<Beat> = Vec.new<Beat>()
+    for d in datagrams {
+        let m = blood_rtps.decode(d.bytes, mut stats)?
+        for s in m.submessages {
+            match s {
+                .Heartbeat { writer_id, first_sn, last_sn, reader_id, .. } => out.push(Beat { writer: writer_id, first: first_sn, last: last_sn, reader: reader_id, to: d.to }),
+                _ => (),
+            }
+        }
+    }
+    out
+}
+
+/// Everything waiting for host 1 is delivered to it; what it answers is collected, not sent.
+fn host1_answers(mut l: Lab) -> Vec<blood_dds.Datagram> {
+    let kept: Vec<blood_dds.Datagram> = Vec.new<blood_dds.Datagram>()
+    while l.net.pending(1) > 0 {
+        let r = handle_one(mut l, 1)
+        for d in r {
+            kept.push(d.clone())
+        }
+    }
+    kept
+}
+
+test "a reader that matches a VOLATILE reliable writer before any write is greeted with an empty HEARTBEAT to its data locator; a TRANSIENT_LOCAL writer sends nothing" {
+    let l = pair_lab(blood_dds.Qos.reliable())
+    // A announces; B answers; A's answers to what B sends are kept, and B takes them.
+    send_all(mut l.net, 1, l.a.on_timer(start_ns()))
+    let from_a: Vec<blood_dds.Datagram> = Vec.new<blood_dds.Datagram>()
+    while waiting(l) {
+        let ra = host1_answers(mut l)
+        for d in ra {
+            from_a.push(d.clone())
+        }
+        send_all(mut l.net, 1, move ra)
+        let rb = handle_one(mut l, 2)
+        send_all(mut l.net, 2, move rb)
+    }
+    // The greeting: firstSN is lastSN + 1 — nothing available — for that reader alone, on the
+    // way its data will take. (The SEDP writers' HEARTBEATs are not the user writer's.)
+    let all = beats(from_a)?
+    let greetings: Vec<Beat> = Vec.new<Beat>()
+    for b in all {
+        if b.writer == l.w.entity_id {
+            greetings.push(b)
+        }
+    }
+    assert greetings.len() == 1
+    assert greetings[0].first == blood_rtps.SequenceNumber.from_u64(1) && greetings[0].last == blood_rtps.SequenceNumber.from_u64(0)
+    assert greetings[0].reader == l.r.entity_id
+    assert greetings[0].to == l.b.default_unicast
+    assert l.b.endpoints[0].readers[0].state.heartbeat_count == 1
+    // A TRANSIENT_LOCAL writer serves a late reader its history once the reader asks; no greeting.
+    let t = pair_lab(ok_q(move blood_dds.Qos.with_depth(blood_dds.Qos.transient_local(), 3)))
+    send_all(mut t.net, 1, t.a.on_timer(start_ns()))
+    pump(mut t)
+    assert t.b.endpoints[0].readers[0].state.heartbeat_count == 0
+}
+
+test "the HEARTBEAT after the DATA_FRAGs of a write follows them to the reader's data locator — in the last datagram when it fits — and so does the HEARTBEAT_FRAG of a repair" {
+    let l = discovered(blood_dds.Qos.reliable())
+    let out = ok_sends(move l.a.write(l.w, big_sample(1, 5000)))
+    // 5000 octets: four DATA_FRAGs, the last one carrying the HEARTBEAT after it (1400 octets,
+    // within the ceiling) — one datagram less, and the HEARTBEAT cannot overtake the fragments.
+    assert out.len() == 4
+    assert_small(out)
+    assert count_kind(out, 0x16)? == 4 && count_kind(out, 0x07)? == 1
+    let last_kinds = kinds(out[3].bytes)?
+    assert last_kinds.len() == 2 && last_kinds[0] == 0x16 && last_kinds[1] == 0x07
+    for d in out {
+        assert d.to == l.b.default_unicast
+    }
+    // The period's HEARTBEAT still goes to the metatraffic locators.
+    let t = l.net.now_ns + 1000000000
+    let timer = l.a.on_timer(t)
+    assert count_kind(timer, 0x07)? == 1
+    for d in timer {
+        if kinds(d.bytes)?.contains(0x07) {
+            assert d.to == l.b.metatraffic
+        }
+    }
+    // Fragment 2 is lost; B answers; A's repair — the fragment and the HEARTBEAT_FRAG after it —
+    // goes to the data locator too.
+    send_losing(mut l.net, 1, move out, 1)
+    while l.net.pending(2) > 0 {
+        let r = handle_one(mut l, 2)
+        send_all(mut l.net, 2, move r)
+    }
+    let repair = host1_answers(mut l)
+    assert count_kind(repair, 0x16)? == 1 && count_kind(repair, 0x13)? == 1
+    for d in repair {
+        assert d.to == l.b.default_unicast
+    }
+    send_all(mut l.net, 1, move repair)
+    pump(mut l)
+    let got = b_take(mut l)
+    assert got.len() == 1 && got[0].sn == 1 && same_bytes(got[0].payload, big_sample(1, 5000))
+}
+
 fn ok_q(move r: Result<blood_dds.Qos, str>) -> blood_dds.Qos {
     match r {
         .Ok(q) => q,
@@ -76,8 +189,9 @@ fn ok_q(move r: Result<blood_dds.Qos, str>) -> blood_dds.Qos {
 test "a sample too long for one datagram leaves as DATA_FRAGs, one datagram each within 1472 octets, and arrives whole" {
     let l = discovered(blood_dds.Qos.reliable())
     let out = ok_sends(move l.a.write(l.w, big_sample(1, 5000)))
-    // 5000 octets in fragments of blood_dds.FRAGMENT_SIZE: four DATA_FRAGs, then a HEARTBEAT.
-    assert out.len() == 5
+    // 5000 octets in fragments of blood_dds.FRAGMENT_SIZE: four DATA_FRAGs, the HEARTBEAT in
+    // the last datagram after its fragment.
+    assert out.len() == 4
     assert_small(out)
     assert count_kind(out, 0x16)? == 4 && count_kind(out, 0x07)? == 1
     assert out[0].bytes.len() <= 1472 && out[0].bytes.len() > 1344
@@ -87,7 +201,7 @@ test "a sample too long for one datagram leaves as DATA_FRAGs, one datagram each
     assert got.len() == 1 && got[0].sn == 1 && same_bytes(got[0].payload, big_sample(1, 5000))
     // A large one: 20000 octets, fifteen fragments, and still nothing above the ceiling.
     let big = ok_sends(move l.a.write(l.w, big_sample(9, 20000)))
-    assert big.len() == 16
+    assert big.len() == 15
     assert_small(big)
     send_all(mut l.net, 1, big)
     pump(mut l)
