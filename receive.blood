@@ -1,0 +1,208 @@
+namespace blood_dds
+
+// Receiving (RTPS 2.5 §§ 8.3.4, 8.5.3, 8.5.4, 8.5.5): every submessage of a datagram is applied
+// to the state it addresses — a participant's announcement, an endpoint's, user data — and what
+// has to be sent back is returned. A datagram that is not an RTPS message, or that this
+// participant sent itself, changes nothing.
+
+/// A lease that never ends (DDS_DURATION_INFINITE).
+pub const LEASE_INFINITE_S: u32 = 0x7fffffff
+
+/// The end of a lease of `lease_s` seconds, on the participant's clock.
+fn lease_end(p: Participant, lease_s: u32) -> u64 {
+    if lease_s >= LEASE_INFINITE_S {
+        return 18446744073709551615
+    }
+    p.now_ns + lease_s.to_u64() * 1000000000
+}
+
+/// Only the locators this participant can send to: UDP over IPv4.
+fn udp4_only(locs: Vec<blood_rtps.Locator>) -> Vec<blood_rtps.Locator> {
+    let out: Vec<blood_rtps.Locator> = Vec.new<blood_rtps.Locator>()
+    for l in locs {
+        match l.socket_addr() {
+            .Some(_) => out.push(l),
+            .None => (),
+        }
+    }
+    out
+}
+
+/// The STATUS_INFO flags of a DATA's inline QoS (§ 9.6.4): dispose is bit 0, unregister bit 1.
+fn status_flags(inline_qos: Vec<blood_rtps.Parameter>) -> u8 {
+    for q in inline_qos {
+        if q.id == blood_rtps.PID_STATUS_INFO && q.value.len() >= 1 {
+            return q.value[0]
+        }
+    }
+    0
+}
+
+/// True for the two built-in SEDP writers.
+fn is_sedp_writer(e: blood_rtps.EntityId) -> bool {
+    e == blood_rtps.ENTITYID_SEDP_BUILTIN_PUBLICATIONS_WRITER || e == blood_rtps.ENTITYID_SEDP_BUILTIN_SUBSCRIPTIONS_WRITER
+}
+
+/// The stream of one of our SEDP writers, when `e` is one.
+fn sedp_stream_of_writer(e: blood_rtps.EntityId) -> Option<u64> {
+    if e == blood_rtps.ENTITYID_SEDP_BUILTIN_PUBLICATIONS_WRITER {
+        .Some(SEDP_PUBLICATIONS)
+    } else if e == blood_rtps.ENTITYID_SEDP_BUILTIN_SUBSCRIPTIONS_WRITER {
+        .Some(SEDP_SUBSCRIPTIONS)
+    } else {
+        .None
+    }
+}
+
+/// Our SEDP reader for a remote SEDP writer.
+fn sedp_reader_index(p: Participant, writer: blood_rtps.Guid) -> Option<u64> {
+    for k in 0..p.sedp_readers.len() {
+        if p.sedp_readers[k].writer == writer {
+            return .Some(k)
+        }
+    }
+    .None
+}
+
+/// True when the participant of this GUID is known.
+fn is_remote(p: Participant, guid: blood_rtps.Guid) -> bool {
+    for i in 0..p.remotes.len() {
+        if p.remotes[i].data.guid == guid {
+            return true
+        }
+    }
+    false
+}
+
+/// Handles a datagram from `from`.
+pub fn Participant.on_datagram(mut p: Participant, move bytes: Vec<u8>, from: blood_rtps.Locator) -> Vec<Datagram> {
+    let stats = blood_rtps.ParseStats.new()
+    let outcome: Result<blood_rtps.Message, blood_rtps.Error> = try { blood_rtps.decode(bytes, mut stats)? }
+    let m = match outcome {
+        .Ok(m) => m,
+        .Err(_) => return Vec.new<Datagram>(),
+    }
+    if m.header.guid_prefix == p.config.prefix {
+        return Vec.new<Datagram>()
+    }
+    let pendings: Vec<Pending> = Vec.new<Pending>()
+    let raw: Vec<Datagram> = Vec.new<Datagram>()
+    let src = m.header.guid_prefix
+    for i in 0..m.submessages.len() {
+        match m.submessages[i] {
+            .InfoSource { guid_prefix, .. } => src = guid_prefix,
+            .Data { reader_id, writer_id, writer_sn, inline_qos, payload: .Some(pl), .. } =>
+                on_data(mut p, mut pendings, mut raw, src, reader_id, writer_id, writer_sn.to_u64() ?? 0, inline_qos, pl.bytes, from),
+            .Heartbeat { reader_id, writer_id, first_sn, last_sn, count, .. } =>
+                on_heartbeat(mut p, mut pendings, src, reader_id, writer_id, first_sn.to_u64() ?? 0, last_sn.to_u64() ?? 0, count),
+            .Gap { reader_id, writer_id, gap_start, gap_list, .. } =>
+                on_gap(mut p, mut pendings, src, reader_id, writer_id, gap_start.to_u64() ?? 0, gap_list),
+            .AckNack { reader_id, writer_id, reader_sn_state, count, .. } =>
+                on_acknack(mut p, mut pendings, src, reader_id, writer_id, reader_sn_state.cloned(), count),
+            _ => (),
+        }
+    }
+    raw.append_move(emit(p, pendings))
+    raw
+}
+
+/// A DATA submessage: a participant's announcement, an endpoint's, or user data for one of our
+/// readers. From this participant itself it is an echo and changes nothing.
+fn on_data(mut p: Participant, mut out: Vec<Pending>, mut raw: Vec<Datagram>, src: blood_rtps.GuidPrefix, reader_id: blood_rtps.EntityId, writer_id: blood_rtps.EntityId, sn: u64, inline_qos: Vec<blood_rtps.Parameter>, payload: [u8], from: blood_rtps.Locator) {
+    if src == p.config.prefix {
+        return
+    }
+    let kind = status_flags(inline_qos)
+    let writer = blood_rtps.Guid { prefix: src, entity_id: writer_id }
+    if writer_id == blood_rtps.ENTITYID_SPDP_BUILTIN_PARTICIPANT_WRITER {
+        raw.append_move(spdp_data(mut p, sn, kind, payload, from))
+    } else if is_sedp_writer(writer_id) {
+        sedp_data(mut p, mut out, writer, sn, kind, payload)
+    } else if !writer_id.is_builtin() {
+        user_data(mut p, mut out, writer, sn, kind, payload)
+    }
+}
+
+/// An SPDP announcement (§ 8.5.3.2, § 8.5.5.1), or a participant's withdrawal (§ 8.5.5.2).
+/// A participant not known yet is remembered with its lease, gets our SEDP readers for both of
+/// its streams, our announcement in answer, and every endpoint we have — a late participant is
+/// told all of them. One already known has its lease renewed. Returns what to send.
+fn spdp_data(mut p: Participant, sn: u64, kind: u8, payload: [u8], from: blood_rtps.Locator) -> Vec<Datagram> {
+    let stats = blood_rtps.ParseStats.new()
+    let data = match parse_participant(payload, mut stats) {
+        .Ok(d) => d,
+        .Err(_) => return Vec.new<Datagram>(),
+    }
+    p.stats.spdp_received += 1
+    if kind & 3 != 0 {
+        if is_remote(p, data.guid) {
+            forget_participant(mut p, data.guid)
+            p.stats.expired += 1
+        }
+        return Vec.new<Datagram>()
+    }
+    for i in 0..p.remotes.len() {
+        if p.remotes[i].data.guid == data.guid {
+            if sn >= p.remotes[i].last_sn {
+                p.remotes[i].last_sn = sn
+                p.remotes[i].lease_until_ns = lease_end(p, data.lease_s)
+            }
+            return Vec.new<Datagram>()
+        }
+    }
+    // The locators it announced, else the address its datagram came from.
+    let guid = data.guid
+    let announced = udp4_only(data.metatraffic)
+    let meta = if announced.len() > 0 { announced } else { single(from) }
+    let defaults = udp4_only(data.default_unicast)
+    let dflt = if defaults.len() > 0 { defaults } else { meta.view_of().to_vec() }
+    p.remotes.push(RemoteParticipant {
+        data: ParticipantData { guid, metatraffic: meta.view_of().to_vec(), default_unicast: dflt, lease_s: data.lease_s, domain: data.domain, builtin_endpoints: data.builtin_endpoints },
+        lease_until_ns: lease_end(p, data.lease_s),
+        last_sn: sn,
+    })
+    // Our readers for its two SEDP writers, and its built-in readers as the readers of our
+    // SEDP writers: their ACKNACKs are heard.
+    for s in 0..2 {
+        let remote_writer = blood_rtps.Guid { prefix: guid.prefix, entity_id: sedp_writer_entity(s) }
+        p.sedp_readers.push(SedpReader { stream: s, writer: remote_writer, state: blood_rtps.ReliableReader.new(sedp_reader_guid(p, s), remote_writer) })
+        p.sedp_writers[s].add_reader(blood_rtps.Guid { prefix: guid.prefix, entity_id: sedp_reader_entity(s) })
+    }
+    // What it announced of its endpoints before we knew it is matched now.
+    let pendings: Vec<Pending> = Vec.new<Pending>()
+    for j in 0..p.remote_endpoints.len() {
+        if p.remote_endpoints[j].data.guid.prefix == guid.prefix {
+            pendings.append_move(match_remote(mut p, p.remote_endpoints[j].data.guid))
+        }
+    }
+    // Our announcement in answer, then every endpoint we have.
+    let out: Vec<Datagram> = Vec.new<Datagram>()
+    let bytes = match spdp_datagram_bytes(mut p) {
+        .Ok(b) => b,
+        .Err(_) => return out,
+    }
+    p.stats.spdp_sent += meta.len()
+    out.append_move(to_each(bytes, meta))
+    for s in 0..2 {
+        queue_to_each(mut pendings, sedp_history(p.sedp_writers[s]), meta, p.sedp_writers[s])
+        queue_to_each(mut pendings, p.sedp_writers[s].on_timer(), meta, p.sedp_writers[s])
+    }
+    out.append_move(emit(p, pendings))
+    out
+}
+
+/// The whole history of a SEDP writer as Data actions: what a participant that just appeared
+/// is told, every announcement ever made.
+fn sedp_history(w: blood_rtps.ReliableWriter) -> Vec<blood_rtps.Action> {
+    let out: Vec<blood_rtps.Action> = Vec.new<blood_rtps.Action>()
+    for s in w.history {
+        out.push(blood_rtps.Action.Data { writer: w.writer, reader: .None, sn: s.sn, kind: s.kind })
+    }
+    out
+}
+
+/// A list of one locator.
+fn single(l: blood_rtps.Locator) -> Vec<blood_rtps.Locator> {
+    let out: Vec<blood_rtps.Locator> = [l]
+    out
+}

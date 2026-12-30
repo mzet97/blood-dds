@@ -7,6 +7,25 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added (M2, in progress)
+- QoS (`qos.blood`): `Qos { reliable, transient_local, depth }` with `best_effort`,
+  `reliable`, `transient_local`, `with_depth` and `compatible(offered, requested)`, whose
+  error names the policy that does not fit.
+- Parameter lists (`plist.blood`): every value kind the discovery data is made of, encoded as
+  a CDR_LE `SerializedPayload`, and read back from the byte order the encapsulation announces.
+- Discovery data (`discovery.blood`): the SPDP payload (protocol version, vendor, GUID, built-in
+  endpoint set, metatraffic and default locators, lease, domain) and the SEDP payload (GUID,
+  topic, type, reliability, durability, history, locator), with their readers; a hand-built
+  SPDP payload (76 octets) and a hand-built SEDP announcement (112 octets) decode as written.
+- The participant as pure transitions: `Participant.new(config)`, `add_writer`, `add_reader`,
+  `remove_endpoint`, `write`, `read`, `take`, `matched`, `on_timer(now_ns)`,
+  `on_datagram(bytes, from)`. SPDP by unicast (announcement, answer, periodic resend, lease,
+  expiry, withdrawal), SEDP on the reliability layer (whole history to a late participant,
+  repair through HEARTBEAT/ACKNACK, withdrawal through STATUS_INFO), matching by topic, type
+  and QoS, user data reliable or best-effort with KEEP_LAST depth.
+- Tests on the simulated network of `blood_udp` (12): discovery by unicast, lost SEDP
+  announcement repaired, lost sample repaired (and not under BEST_EFFORT), late participant,
+  lease expiry and re-learning, SPDP withdrawal, endpoint withdrawal, restart under a new GUID,
+  KEEP_LAST depth and repair in the middle, QoS mismatch, duplicate, one writer two readers.
 - `docs/evidence/run-m2.sh` with the M2 gate of the four packages (`m2-gate.log`), the
   CycloneDDS laboratory (`m2-lab.log`: clone, library, loopback routes, the `tshark` attempt)
   and the control of the interop matrix (`m2-case-a.log`).
@@ -14,8 +33,11 @@ All notable changes to this project are documented here. The format follows
   observed in M2.
 
 ### Changed
-- `blood_rtps` pin moved to 0.2.0 (`a7b4ecd`): reliability as pure transitions, on which the
-  discovery layer of M2 is being built.
+- `blood_rtps` pin moved to 0.2.0 (`b40d3c6`): reliability as pure transitions, a late reader
+  that starts after the history began (`reader_starts_from`), and samples that keep the kind of
+  their change (`Sample.kind`, `on_change`, `write_change`, `STATUS_INFO` in a `DATA`).
+- `docs/conformance.md`: the SPDP and SEDP clauses cited as RTPS 2.5 §§ 8.5.3 and 8.5.4 (they
+  were cited as §§ 10.3 and 10.4, which are the serialized-payload sections).
 
 ### Added (M1)
 - `blood_dds.incoming(datagram, stats)`: every DATA submessage of an RTPS datagram that

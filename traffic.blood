@@ -1,0 +1,89 @@
+namespace blood_dds
+
+// What goes on the wire (RTPS 2.5 §§ 8.3.8, 9.4): an action of the reliability state, the
+// history entry a Data action carries, and the locator it is sent to. The participant groups
+// the actions by destination and encodes one message per destination.
+
+/// An action ready to be encoded, and where it goes.
+pub struct Pending {
+    pub to: blood_rtps.Locator
+    pub action: blood_rtps.Action
+    /// The history entry of a Data action; empty for the others.
+    pub payload: Vec<u8>
+}
+
+fn no_payload() -> Vec<u8> {
+    Vec.new<u8>()
+}
+
+/// A copy of an action: every part of it is a value, and the two sets are copied.
+fn action_copy(a: blood_rtps.Action) -> blood_rtps.Action {
+    match a {
+        .Data { writer, reader, sn, kind } => blood_rtps.Action.Data { writer, reader, sn, kind },
+        .Heartbeat { writer, reader, first_sn, last_sn, count } => blood_rtps.Action.Heartbeat { writer, reader, first_sn, last_sn, count },
+        .AckNack { reader, writer, missing, count } => blood_rtps.Action.AckNack { reader, writer, missing: missing.cloned(), count },
+        .Gap { reader, writer, gap_start, irrelevant } => blood_rtps.Action.Gap { reader, writer, gap_start, irrelevant: irrelevant.cloned() },
+    }
+}
+
+/// Queues the actions of a writer, a copy to each locator; a Data action carries its history
+/// entry, and when the history no longer has it, nothing.
+fn queue_to_each(mut out: Vec<Pending>, move actions: Vec<blood_rtps.Action>, dests: Vec<blood_rtps.Locator>, w: blood_rtps.ReliableWriter) {
+    for a in move actions {
+        for l in dests {
+            match a {
+                .Data { sn, .. } => out.push(Pending { to: l, action: action_copy(a), payload: w.entry(sn) ?? Vec.new<u8>() }),
+                _ => out.push(Pending { to: l, action: action_copy(a), payload: no_payload() }),
+            }
+        }
+    }
+}
+
+/// Encodes the pending actions: one message per destination, in the order they were queued,
+/// and one datagram per message. A message that cannot be encoded is dropped whole.
+fn emit(p: Participant, pendings: Vec<Pending>) -> Vec<Datagram> {
+    let out: Vec<Datagram> = Vec.new<Datagram>()
+    let dests: Vec<blood_rtps.Locator> = Vec.new<blood_rtps.Locator>()
+    for i in 0..pendings.len() {
+        if !dests.contains(pendings[i].to) {
+            dests.push(pendings[i].to)
+        }
+    }
+    for d in dests {
+        // The payloads are collected first, so that they outlive the message that borrows them.
+        let held: Vec<Vec<u8>> = Vec.new<Vec<u8>>()
+        for i in 0..pendings.len() {
+            if pendings[i].to == d {
+                match pendings[i].action {
+                    .Data { .. } => held.push(pendings[i].payload.view_of().to_vec()),
+                    _ => (),
+                }
+            }
+        }
+        let m = blood_rtps.Message.new(header(p))
+        let outcome: Result<(), blood_rtps.Error> = try {
+            let k = 0
+            for i in 0..pendings.len() {
+                if pendings[i].to == d {
+                    match pendings[i].action {
+                        .Data { .. } => {
+                            m.push(blood_rtps.action_submessage(pendings[i].action, held[k].view_of())?)
+                            k += 1
+                        },
+                        _ => m.push(blood_rtps.action_submessage(pendings[i].action, [])?),
+                    }
+                }
+            }
+        }
+        match outcome {
+            .Ok(_) => (),
+            .Err(_) => return out,
+        }
+        let bytes = match encoded(p, m) {
+            .Ok(b) => b,
+            .Err(_) => return out,
+        }
+        out.push(Datagram { to: d, bytes })
+    }
+    out
+}

@@ -1,0 +1,108 @@
+namespace blood_dds
+
+// What the peers' HEARTBEATs, GAPs and ACKNACKs ask of this participant (RTPS 2.5
+// §§ 8.3.8.1, 8.3.8.4, 8.3.8.6; 8.4.9.2, 8.4.12.2): every one is applied to the reader or
+// writer it addresses, and the answer is queued for the addresser's metatraffic locators.
+
+/// A HEARTBEAT from a remote writer: the reader of that SEDP stream answers with what it
+/// lacks, and so does every reliable reader of ours matched with a user writer.
+fn on_heartbeat(mut p: Participant, mut out: Vec<Pending>, src: blood_rtps.GuidPrefix, reader_id: blood_rtps.EntityId, writer_id: blood_rtps.EntityId, first_sn: u64, last_sn: u64, count: u32) {
+    if src == p.config.prefix {
+        return
+    }
+    let writer = blood_rtps.Guid { prefix: src, entity_id: writer_id }
+    let meta = metatraffic_of(p, writer.prefix)
+    if is_sedp_writer(writer_id) {
+        match sedp_reader_index(p, writer) {
+            .Some(k) => {
+                let actions = p.sedp_readers[k].state.on_heartbeat(first_sn, last_sn, count)
+                queue_to_each(mut out, actions, meta, p.sedp_writers[p.sedp_readers[k].stream])
+                drain_sedp(mut p, mut out, k)
+            },
+            .None => (),
+        }
+    } else if !writer_id.is_builtin() {
+        for i in 0..p.endpoints.len() {
+            if !p.endpoints[i].is_writer {
+                match reader_state_index(p, i, writer) {
+                    .Some(k) => {
+                        if p.endpoints[i].readers[k].reliable {
+                            let actions = p.endpoints[i].readers[k].state.on_heartbeat(first_sn, last_sn, count)
+                            queue_to_each(mut out, actions, meta, p.endpoints[i].writer)
+                            deliver_ready(mut p, i, k, writer)
+                        }
+                    },
+                    .None => (),
+                }
+            }
+        }
+    }
+}
+
+/// A GAP from a remote writer: what it rules out is stepped over, and what that lets the
+/// reader deliver is delivered. A best-effort reader takes no notice.
+fn on_gap(mut p: Participant, mut out: Vec<Pending>, src: blood_rtps.GuidPrefix, reader_id: blood_rtps.EntityId, writer_id: blood_rtps.EntityId, gap_start: u64, irrelevant: blood_rtps.SequenceNumberSet) {
+    if src == p.config.prefix {
+        return
+    }
+    let writer = blood_rtps.Guid { prefix: src, entity_id: writer_id }
+    if is_sedp_writer(writer_id) {
+        match sedp_reader_index(p, writer) {
+            .Some(k) => {
+                p.sedp_readers[k].state.on_gap(gap_start, irrelevant)
+                drain_sedp(mut p, mut out, k)
+            },
+            .None => (),
+        }
+    } else if !writer_id.is_builtin() {
+        for i in 0..p.endpoints.len() {
+            if !p.endpoints[i].is_writer {
+                match reader_state_index(p, i, writer) {
+                    .Some(k) => {
+                        if p.endpoints[i].readers[k].reliable {
+                            p.endpoints[i].readers[k].state.on_gap(gap_start, irrelevant)
+                            deliver_ready(mut p, i, k, writer)
+                        }
+                    },
+                    .None => (),
+                }
+            }
+        }
+    }
+}
+
+/// An ACKNACK for one of our writers — SEDP or user: the writer answers with what the reader
+/// lacks and, for what it will not get, a GAP. A user writer's retransmissions go to the
+/// reader's own locator; everything else to its participant's metatraffic locators. The
+/// readerId of an ACKNACK is the reader that sent it; the writerId, our writer.
+fn on_acknack(mut p: Participant, mut out: Vec<Pending>, src: blood_rtps.GuidPrefix, reader_id: blood_rtps.EntityId, writer_id: blood_rtps.EntityId, reader_sn_state: blood_rtps.SequenceNumberSet, count: u32) {
+    if src == p.config.prefix {
+        return
+    }
+    let reader = blood_rtps.Guid { prefix: src, entity_id: reader_id }
+    let meta = metatraffic_of(p, src)
+    match sedp_stream_of_writer(writer_id) {
+        .Some(s) => {
+            let actions = p.sedp_writers[s].on_acknack(reader, reader_sn_state, count)
+            queue_to_each(mut out, actions, meta, p.sedp_writers[s])
+        },
+        .None => match Participant.endpoint(p, blood_rtps.Guid { prefix: p.config.prefix, entity_id: writer_id }) {
+            .Some(i) => {
+                if p.endpoints[i].is_writer && p.endpoints[i].qos.reliable {
+                    let own = match user_locator_of(p, reader) {
+                        .Some(l) => single(l),
+                        .None => meta,
+                    }
+                    let actions = p.endpoints[i].writer.on_acknack(reader, reader_sn_state, count)
+                    for a in move actions {
+                        match a {
+                            .Data { sn, .. } => queue_to_each(mut out, [a], own, p.endpoints[i].writer),
+                            _ => queue_to_each(mut out, [a], meta, p.endpoints[i].writer),
+                        }
+                    }
+                }
+            },
+            .None => (),
+        },
+    }
+}

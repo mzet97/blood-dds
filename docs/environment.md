@@ -357,6 +357,42 @@ are not part of any repository.
 - **The tool that writes files from the harness truncates a call at roughly 10 KB** (and so
   does a heredoc through `wsl.exe`): a long test file is appended in pieces.
 
+Facts added while writing the participant (M2, continued):
+
+- **`std.mem.take(mut place)` hands out a `Vec` (or a struct) from anywhere it can be
+  changed and leaves an empty one:** `let ready = std.mem.take(mut p.endpoints[i].readers[k].
+  state.ready)`; `std.mem.replace(mut v[i], other)` swaps a whole element. `for x in move v`
+  needs a `v` the function owns (a `let`, a `move` parameter or a field of one) — to drain a
+  borrowed `Vec`, `for x in move std.mem.take(mut v)`.
+- **`move` parameters for what is stored:** a `str`, a `Vec` or a struct that ends up in an
+  owned result must arrive as `move topic: str` (`moved_read_param`), and the caller writes
+  `f(move topic)`.
+- **A helper that takes `mut x` is called with `mut` at the call site, every time** —
+  `queue_to_each(mut pendings, …)` — also when `x` is a local `let`. A `mut` call on a place
+  works (`p.sedp_writers[s].on_timer()`), a `mut` call through a read parameter does not
+  (`pad_to_four(mut payload)` where `payload` is a `move` parameter): return the value instead.
+- **A `Message` keeps views of the payloads it holds** (`SerializedPayload.bytes`): the
+  payloads are collected into a local `let held: Vec<Vec<u8>>` before the message is built and
+  the message is encoded before the function returns; views taken from a *parameter's* indexed
+  elements are refused (`LenderKilled`), views from a local `let`'s elements are not.
+- **`try { f()? }` is the only form of `try` over a raising call inside an expression:** the
+  result is a `Result` to match on (`let r: Result<T, Error> = try { f()? }`). In a `test`
+  block a raising call may be followed by `?` directly, which fails the test with the error.
+- **`@derive(Copy)` is refused when a field is not `Copy`** (`invalid_copy`: `SequenceNumberSet`
+  is not): an `Action` is copied by rebuilding it from its parts (`action_copy`).
+- **A `move` of a method call on a field is not the same as binding it first:**
+  `ok_sends(move l.a.write(…))` did not see the write; `let r = l.a.write(…); ok_sends(move r)`
+  does. Helpers that `take`/`write` bind the result first (`a_write(mut l, n)`, `b_take(mut l)`).
+- **A `mut` argument that contains another `mut` argument of the same value is avoided:**
+  `send_all(mut l.net, 1, handle_one(mut l, 1))` is rewritten with a `let` between them.
+- **Two branches of an `if` must have one type:** `if n > 0 { announced } else { [from] }` is
+  refused (`Vec<Locator>` against `[Locator; 1]`); a helper builds the one-element list.
+- **The simulated network delivers nothing until time advances:** after `send`, call
+  `advance_to(net.now_ns)` — the same instant delivers what is due now.
+- **Two `.Git` dependencies are only as fresh as the lock:** a function added to `blood-rtps`
+  is invisible to `blood_dds` until `blood pkg update blood_rtps` moves the pin ("no method
+  `.reader_starts_from`").
+
 ## Build performance on `/mnt/d` (drvfs)
 
 `blood check && blood lint && blood test && blood build` per package took 1.6–2.3 s on the

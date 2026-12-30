@@ -1,0 +1,86 @@
+namespace blood_dds
+
+// Time (RTPS 2.5 §§ 8.4.7.4, 8.5.3.1, 8.5.5.2): the announcement and the HEARTBEATs when due,
+// and a participant whose lease ended, forgotten with its endpoints.
+
+/// The participant's clock moved to `now_ns`: the announcement is sent when due and the
+/// HEARTBEATs of the reliable writers too; a participant whose lease ended is forgotten with
+/// its endpoints. The clock never moves backwards here.
+pub fn Participant.on_timer(mut p: Participant, now_ns: u64) -> Vec<Datagram> {
+    if now_ns < p.now_ns {
+        return Vec.new<Datagram>()
+    }
+    p.now_ns = now_ns
+    expire_leases(mut p)
+    let out: Vec<Datagram> = Vec.new<Datagram>()
+    if now_ns >= p.next_announce_ns {
+        p.next_announce_ns = now_ns + p.config.announce_every_ns
+        out.append_move(Participant.announce(mut p))
+    }
+    if now_ns >= p.next_heartbeat_ns {
+        p.next_heartbeat_ns = now_ns + p.config.heartbeat_every_ns
+        let pendings: Vec<Pending> = Vec.new<Pending>()
+        let dests = known_metatraffic(p)
+        for s in 0..2 {
+            queue_to_each(mut pendings, p.sedp_writers[s].on_timer(), dests, p.sedp_writers[s])
+        }
+        for i in 0..p.endpoints.len() {
+            if p.endpoints[i].is_writer && p.endpoints[i].qos.reliable {
+                queue_to_each(mut pendings, p.endpoints[i].writer.on_timer(), writer_metatraffic(p, i), p.endpoints[i].writer)
+            }
+        }
+        out.append_move(emit(p, pendings))
+    }
+    out
+}
+
+/// Forgets every participant whose lease ended (§ 8.5.5.2), with its endpoints.
+fn expire_leases(mut p: Participant) {
+    let i = 0
+    while i < p.remotes.len() {
+        if p.remotes[i].lease_until_ns <= p.now_ns {
+            let guid = p.remotes[i].data.guid
+            forget_participant(mut p, guid)
+            p.stats.expired += 1
+        } else {
+            i += 1
+        }
+    }
+}
+
+/// Forgets a participant: its entry, its endpoints with the matches to them, our SEDP readers
+/// for its writers, and its built-in readers as readers of our SEDP writers.
+fn forget_participant(mut p: Participant, guid: blood_rtps.Guid) {
+    let i = 0
+    while i < p.remotes.len() {
+        if p.remotes[i].data.guid == guid {
+            p.remotes.try_remove(i)
+            ()
+        } else {
+            i += 1
+        }
+    }
+    let j = 0
+    while j < p.remote_endpoints.len() {
+        if p.remote_endpoints[j].data.guid.prefix == guid.prefix {
+            let endpoint = p.remote_endpoints[j].data.guid
+            p.remote_endpoints.try_remove(j)
+            forget_remote_endpoint(mut p, endpoint)
+            ()
+        } else {
+            j += 1
+        }
+    }
+    let k = 0
+    while k < p.sedp_readers.len() {
+        if p.sedp_readers[k].writer.prefix == guid.prefix {
+            p.sedp_readers.try_remove(k)
+            ()
+        } else {
+            k += 1
+        }
+    }
+    for s in 0..2 {
+        p.sedp_writers[s].remove_reader(blood_rtps.Guid { prefix: guid.prefix, entity_id: sedp_reader_entity(s) })
+    }
+}

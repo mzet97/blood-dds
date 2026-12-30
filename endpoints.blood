@@ -1,0 +1,174 @@
+namespace blood_dds
+
+// The local endpoints (RTPS 2.5 §§ 8.5.4, 9.3.1.5, 10.5): how they are announced through SEDP
+// and how they are matched with what the other participants announced.
+
+/// The index of the local endpoint with this GUID.
+pub fn Participant.endpoint(p: Participant, guid: blood_rtps.Guid) -> Option<u64> {
+    for i in 0..p.endpoints.len() {
+        if p.endpoints[i].guid == guid {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+/// The next EntityId of a user endpoint: key (0, 0, index) with the kind of a keyless writer
+/// or reader (Table 9.1). Indexes start at 1.
+fn next_entity_id(mut p: Participant, writer: bool) -> blood_rtps.EntityId {
+    let kind = if writer { blood_rtps.USER_WRITER_NO_KEY } else { blood_rtps.USER_READER_NO_KEY }
+    let id = blood_rtps.EntityId.user(p.next_entity, kind)
+    p.next_entity += 1
+    id
+}
+
+/// Where the built-in endpoints of a remote participant receive: the metatraffic locators it
+/// announced (Table 8.78).
+fn metatraffic_of(p: Participant, prefix: blood_rtps.GuidPrefix) -> Vec<blood_rtps.Locator> {
+    for i in 0..p.remotes.len() {
+        if p.remotes[i].data.guid.prefix == prefix {
+            return p.remotes[i].data.metatraffic.view_of().to_vec()
+        }
+    }
+    Vec.new<blood_rtps.Locator>()
+}
+
+/// The metatraffic locators of every known participant, each once.
+fn known_metatraffic(p: Participant) -> Vec<blood_rtps.Locator> {
+    let out: Vec<blood_rtps.Locator> = Vec.new<blood_rtps.Locator>()
+    for i in 0..p.remotes.len() {
+        for l in p.remotes[i].data.metatraffic {
+            if !out.contains(l) {
+                out.push(l)
+            }
+        }
+    }
+    out
+}
+
+/// Where a remote endpoint receives user data: the locator it announced, else its
+/// participant's default (Table 8.78: used when the endpoint specifies no set of its own).
+fn user_locator_of(p: Participant, g: blood_rtps.Guid) -> Option<blood_rtps.Locator> {
+    for i in 0..p.remote_endpoints.len() {
+        if p.remote_endpoints[i].data.guid == g && p.remote_endpoints[i].data.unicast.len() > 0 {
+            return .Some(p.remote_endpoints[i].data.unicast[0])
+        }
+    }
+    for i in 0..p.remotes.len() {
+        if p.remotes[i].data.guid.prefix == g.prefix && p.remotes[i].data.default_unicast.len() > 0 {
+            return .Some(p.remotes[i].data.default_unicast[0])
+        }
+    }
+    .None
+}
+
+/// Creates a user endpoint. Its announcement goes into the SEDP writer's history, where it
+/// stays for participants that appear later, and to every participant already known; then it
+/// is matched with the remote endpoints already known. Returns the new endpoint's index and
+/// what there is to send.
+fn add_endpoint(mut p: Participant, writer: bool, move topic: str, move type_name: str, qos: Qos) -> Result<(u64, Vec<Pending>), str> {
+    let guid = blood_rtps.Guid { prefix: p.config.prefix, entity_id: next_entity_id(mut p, writer) }
+    let payload = match endpoint_payload(guid, topic, type_name, qos, p.default_unicast) {
+        .Ok(b) => b,
+        .Err(e) => return .Err("$e"),
+    }
+    let stream = sedp_stream(writer)
+    let (sn, actions) = p.sedp_writers[stream].write(payload)
+    p.endpoints.push(LocalEndpoint {
+        guid,
+        topic,
+        type_name,
+        qos,
+        is_writer: writer,
+        writer: blood_rtps.ReliableWriter.new(guid, qos.depth.to_u64()),
+        last_sn: 0,
+        matches: Vec.new<blood_rtps.Guid>(),
+        readers: Vec.new<ReaderState>(),
+        queue: Vec.new<Sample>(),
+    })
+    let i = p.endpoints.len() - 1
+    let pendings: Vec<Pending> = Vec.new<Pending>()
+    queue_to_each(mut pendings, actions, known_metatraffic(p), p.sedp_writers[stream])
+    pendings.append_move(match_local(mut p, i))
+    .Ok((i, pendings))
+}
+
+/// Creates a writer of `topic`, of type `type_name`, with `qos`, and announces it. Returns its
+/// GUID and the datagrams to send.
+pub fn Participant.add_writer(mut p: Participant, move topic: str, move type_name: str, qos: Qos) -> Result<(blood_rtps.Guid, Vec<Datagram>), str> {
+    let (i, pendings) = match add_endpoint(mut p, true, move topic, move type_name, qos) {
+        .Ok(r) => r,
+        .Err(msg) => return .Err(msg),
+    }
+    let out = emit(p, pendings)
+    p.stats.sedp_sent += out.len()
+    .Ok((p.endpoints[i].guid, out))
+}
+
+/// Creates a reader of `topic`, of type `type_name`, with `qos`, and announces it. Returns
+/// its GUID and the datagrams to send.
+pub fn Participant.add_reader(mut p: Participant, move topic: str, move type_name: str, qos: Qos) -> Result<(blood_rtps.Guid, Vec<Datagram>), str> {
+    let (i, pendings) = match add_endpoint(mut p, false, move topic, move type_name, qos) {
+        .Ok(r) => r,
+        .Err(msg) => return .Err(msg),
+    }
+    let out = emit(p, pendings)
+    p.stats.sedp_sent += out.len()
+    .Ok((p.endpoints[i].guid, out))
+}
+
+/// Matches the local endpoint `i` with every remote endpoint already known that belongs to it.
+fn match_local(mut p: Participant, i: u64) -> Vec<Pending> {
+    let out: Vec<Pending> = Vec.new<Pending>()
+    for j in 0..p.remote_endpoints.len() {
+        out.append_move(match_pair(mut p, i, j))
+    }
+    out
+}
+
+/// True when a local and a remote endpoint belong together: opposite kinds, same topic and
+/// type, not matched yet, with compatible QoS — offered by the writer, requested by the reader.
+fn pair_matches(p: Participant, i: u64, j: u64) -> bool {
+    if p.endpoints[i].is_writer == p.remote_endpoints[j].data.is_writer {
+        return false
+    }
+    if p.endpoints[i].topic != p.remote_endpoints[j].data.topic || p.endpoints[i].type_name != p.remote_endpoints[j].data.type_name {
+        return false
+    }
+    if p.endpoints[i].matches.contains(p.remote_endpoints[j].data.guid) {
+        return false
+    }
+    if p.endpoints[i].is_writer {
+        Qos.compatible(p.endpoints[i].qos, p.remote_endpoints[j].data.qos).is_ok()
+    } else {
+        Qos.compatible(p.remote_endpoints[j].data.qos, p.endpoints[i].qos).is_ok()
+    }
+}
+
+/// Matches local endpoint `i` with remote endpoint `j` if they belong together. A remote
+/// writer gets a reception state in our reader, reliable when both ends are. A remote reader
+/// gets a proxy in our writer, sent nothing from before the match unless the writer is
+/// TRANSIENT_LOCAL, and a HEARTBEAT saying the writer is there.
+fn match_pair(mut p: Participant, i: u64, j: u64) -> Vec<Pending> {
+    let out: Vec<Pending> = Vec.new<Pending>()
+    if !pair_matches(p, i, j) {
+        return out
+    }
+    let remote = p.remote_endpoints[j].data.guid
+    p.endpoints[i].matches.push(remote)
+    if !p.endpoints[i].is_writer {
+        let reliable = p.endpoints[i].qos.reliable && p.remote_endpoints[j].data.qos.reliable
+        p.endpoints[i].readers.push(ReaderState { writer: remote, reliable, state: blood_rtps.ReliableReader.new(p.endpoints[i].guid, remote) })
+        return out
+    }
+    let from = p.endpoints[i].writer.last_sn + 1
+    p.endpoints[i].writer.add_reader(remote)
+    if !p.endpoints[i].qos.transient_local {
+        p.endpoints[i].writer.reader_starts_from(remote, from)
+    }
+    if p.endpoints[i].qos.reliable {
+        let beats = p.endpoints[i].writer.on_timer()
+        queue_to_each(mut out, beats, metatraffic_of(p, remote.prefix), p.endpoints[i].writer)
+    }
+    out
+}

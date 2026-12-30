@@ -1,6 +1,6 @@
 namespace blood_dds
 
-// Discovery data (RTPS 2.5 §§ 9.6.1, 9.6.3, 10.3, 10.4). An announcement is a SerializedPayload
+// Discovery data (RTPS 2.5 §§ 8.5.3, 8.5.4, 9.6.4, 10.4). An announcement is a SerializedPayload
 // made of a CDR encapsulation and a parameter list: the participant's carries its GUID, the
 // built-in endpoints it has and where they receive; an endpoint's carries its GUID, topic,
 // type and QoS. The built-in topic types are nominal — nothing of them is serialized as fields.

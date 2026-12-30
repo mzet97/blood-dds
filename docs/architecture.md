@@ -37,12 +37,12 @@ blood_dds  ──►  blood_cdr   (XCDR serialization)
 | Package | Provides | Tests |
 |---|---|---|
 | `blood_cdr` 0.1.0 | XCDR1 `Writer`/`Reader`: encapsulation LE `00 01 00 00`/BE `00 00 00 00`, alignment, primitives, bounded strings, sequences; every length validated before it is read | 17 (vectors § 5.1 LE and BE, truncation sweep, seeded round trip) |
-| `blood_rtps` 0.2.0 | Wire types (`Guid`, `EntityId`, `Locator`, `SequenceNumber(Set)`, `Time`, `VendorId`), the RTPS header, every submessage kind of the protocol (DATA, HEARTBEAT, ACKNACK, GAP, INFO_SRC/DST/TS/REPLY, PAD, and the frag kinds as octets), parameter lists, default ports; `decode`/`encode`. **Reliability as pure transitions** (`state.blood`): `ReliableWriter` (bounded history, per-reader proxies, `write`, `on_timer`, `on_acknack`, `entry`), `ReliableReader` (in-order delivery above a gap, `on_data`, `on_heartbeat`, `on_gap`, `take`), `Action` and `action_submessage` | 36 (vector § 5.2, truncation sweep 0..63, both byte orders, seeded mutation; repair after ACKNACK and HEARTBEAT, GAP, late reader, window limits, both peers driven over encoded datagrams, seeded random losses) |
-| `blood_udp` 0.1.0 | `recv_one` (classified receive), `recv_all` (drain with offsets), `Reactor` (sockets and timers on one `Poll`) | 6, all on real loopback sockets |
-| `blood_dds` (untagged) | `incoming(datagram, stats) -> Result<Vec<Incoming>, Error>` and `data_datagram(...) -> Result<Vec<u8>, Error>`; examples `explicit_pub`/`explicit_sub` with two types | 8 (6 core, 2 example types) |
+| `blood_rtps` 0.2.0 | Wire types (`Guid`, `EntityId`, `Locator`, `SequenceNumber(Set)`, `Time`, `VendorId`), the RTPS header, every submessage kind of the protocol (DATA, HEARTBEAT, ACKNACK, GAP, INFO_SRC/DST/TS/REPLY, PAD, and the frag kinds as octets), parameter lists, default ports; `decode`/`encode`. **Reliability as pure transitions** (`state.blood`): `ReliableWriter` (bounded history, per-reader proxies, `write`, `on_timer`, `on_acknack`, `entry`), `ReliableReader` (in-order delivery above a gap, `on_data`, `on_heartbeat`, `on_gap`, `take`), `Action` and `action_submessage`; `Sample.kind` with `on_change`/`write_change`, and `reader_starts_from` for a late reader | 40 (vector § 5.2, truncation sweep 0..63, both byte orders, seeded mutation; repair after ACKNACK and HEARTBEAT, GAP, late reader, window limits, both peers driven over encoded datagrams, seeded random losses) |
+| `blood_udp` 0.2.0 | `recv_one` (classified receive), `recv_all` (drain with offsets), `Reactor` (sockets and timers on one `Poll`); **the simulated network** (`sim.blood`): `Network` with endpoints, inboxes of a capacity, a wire with due times, and a fault plan (`lose_next`, `duplicate_next`, `delay_next`, `hold_next`, `lose_next_with`, `link_down`/`link_up`); nothing is delivered until `advance_to` | 14 (6 on real loopback sockets, 8 on the simulator: loss, duplication, delay, hold, reordering, saturation, link cut, seeded loss) |
+| `blood_dds` (untagged) | M1: `incoming(datagram, stats)` and `data_datagram(...)`; examples `explicit_pub`/`explicit_sub` with two types. M2: **QoS** (`qos.blood`: reliability, durability, KEEP_LAST depth; `compatible`), **parameter lists** (`plist.blood`), **discovery data** (`discovery.blood`: SPDP and SEDP payloads, hand-decoded), **the participant as pure transitions** (`participant.blood`, `endpoints.blood`, `endpoints_remote.blood`, `samples.blood`, `receive.blood`, `protocol.blood`, `timers.blood`, `traffic.blood`): `Participant.new(config)`, `add_writer`/`add_reader`/`remove_endpoint`, `write`, `read`/`take`, `matched`, `on_timer(now_ns)`, `on_datagram(bytes, from) -> Vec<Datagram>` | 26 (14 unit: QoS, parameter lists, hand-built SPDP/SEDP vectors; 12 on the simulator: discovery by unicast, matching, reliable and best-effort delivery, lost SEDP announcement repaired, lost sample repaired, late participant, lease expiry, SPDP and SEDP withdrawals, restart under a new GUID, KEEP_LAST depth, QoS mismatch, repair in the middle, duplicate, one writer two readers three sequences) |
 
-What does not exist yet: discovery (SPDP/SEDP), a typed API, QoS, fragmentation, the in-memory
-transport.
+What does not exist yet: the runtime adapter (sockets, `Poll`, timers), the typed API
+(`DomainParticipant`, `Topic<T>`, `DataWriter<T>`, `DataReader<T>`), fragmentation.
 
 ## Decisions in force from M2
 
@@ -68,6 +68,38 @@ transport.
 - **Discovery on one host goes by unicast to the CycloneDDS participant.** The SPDP multicast
   port cannot be shared (ENV-14) and `127.0.0.1` arrives through `loopback0`, which CycloneDDS
   drops (ENV-20); the address announced is the one of the selected interface.
+- **The participant is pure transitions too.** `on_datagram(bytes, from)` applies every
+  submessage to the state it addresses and returns the datagrams to send; `on_timer(now_ns)`
+  sends the announcement and the HEARTBEATs when due and forgets the participants whose lease
+  ended. The adapter owns the sockets and the clock; the simulator drives the same transitions
+  with `blood_udp.Network` and a clock that advances by hand.
+- **A sample keeps the kind of its change.** `Sample.kind` (`CHANGE_ALIVE`, `CHANGE_DISPOSE`,
+  `CHANGE_UNREGISTER`) travels with the sample through gaps and repairs; a `DATA` says it in
+  its inline QoS (`STATUS_INFO`) when it is not an alive sample. This is what lets a withdrawal
+  be applied after repair, on the SEDP streams now and on user data in M4.
+- **SEDP is TRANSIENT_LOCAL on the history of a `ReliableWriter`.** Every announcement ever
+  made stays in the SEDP writer's history; a participant that appears later is sent the whole
+  history followed by a HEARTBEAT, and a peer that lacks something is repaired through the
+  ordinary ACKNACK path — the remote built-in readers are proxies of our SEDP writers from the
+  moment their participant is learned.
+- **A late reader of a VOLATILE writer is sent nothing from before the match**:
+  `reader_starts_from(reader, last_sn + 1)` when the match is made; the answer to the reader's
+  first ACKNACK is a GAP, not the history. (A `TRANSIENT_LOCAL` user writer, M3, keeps the
+  default.)
+- **Where things go.** User DATA goes to the locator the reader announced, else its
+  participant's default unicast (Table 8.78); HEARTBEATs, GAPs, ACKNACKs and all SEDP traffic
+  go to the participant's metatraffic locators; SPDP goes to the configured peers and to every
+  known participant's metatraffic locators, once each.
+- **Matching is by topic and type name, and offered/requested QoS.** Opposite kinds, equal
+  names, `Qos.compatible(writer.qos, reader.qos)`; a reader is reliable only when both ends
+  are; an incompatible pair is left unmatched (counted nowhere else).
+- **Leases end on the participant's clock.** `lease_until = now + lease`, infinite for a lease
+  of `0x7fffffff` or more; on expiry the participant goes with its endpoints, the matches to
+  them, our SEDP readers for its writers and its proxies in our SEDP writers. A participant's
+  SPDP or an endpoint's SEDP `DATA` with STATUS_INFO dispose/unregister does the same at once.
+  A withdrawal applied before the announcement it withdraws has been repaired is not tracked
+  (the announcement, when it arrives, is applied as alive) — a known limit, listed in the
+  README.
 
 ## Decisions in force from M1
 

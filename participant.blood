@@ -1,0 +1,250 @@
+namespace blood_dds
+
+// The participant as pure transitions (RTPS 2.5 §§ 8.2, 9.6.1–9.6.3): it announces itself,
+// remembers the participants and endpoints it hears of, matches them with its own endpoints
+// and answers what arrives. Every transition returns the datagrams to send; no socket and no
+// clock is read here — the adapter calls `on_timer` when its timer fires.
+
+/// A datagram ready for the wire.
+pub struct Datagram {
+    pub to: blood_rtps.Locator
+    pub bytes: Vec<u8>
+}
+
+/// A sample received from a remote writer: the writer, its sequence number and the
+/// SerializedPayload (encapsulation included), owned.
+pub struct Sample {
+    pub writer: blood_rtps.Guid
+    pub sn: u64
+    /// The kind of change: blood_rtps.CHANGE_ALIVE, CHANGE_DISPOSE or CHANGE_UNREGISTER.
+    pub kind: u8
+    pub payload: Vec<u8>
+}
+
+/// What a local reader keeps for one matched remote writer.
+pub struct ReaderState {
+    pub writer: blood_rtps.Guid
+    /// Reliable when the local reader asked RELIABLE and the writer offers it: in-order
+    /// delivery above a gap and repair.
+    pub reliable: bool
+    pub state: blood_rtps.ReliableReader
+}
+
+/// A local user endpoint.
+pub struct LocalEndpoint {
+    pub guid: blood_rtps.Guid
+    pub topic: str
+    pub type_name: str
+    pub qos: Qos
+    pub is_writer: bool
+    /// A reliable writer's history and reader proxies.
+    pub writer: blood_rtps.ReliableWriter
+    /// A best-effort writer's last sequence number.
+    pub last_sn: u64
+    /// The matched remote endpoints of the opposite kind.
+    pub matches: Vec<blood_rtps.Guid>
+    /// A reader's reception state per matched writer.
+    pub readers: Vec<ReaderState>
+    /// Samples waiting to be taken, oldest first, at most `qos.depth`.
+    pub queue: Vec<Sample>
+}
+
+/// A participant heard of through SPDP, and when its lease ends.
+pub struct RemoteParticipant {
+    pub data: ParticipantData
+    pub lease_until_ns: u64
+    pub last_sn: u64
+}
+
+/// An endpoint heard of through SEDP.
+pub struct RemoteEndpoint {
+    pub data: EndpointData
+}
+
+/// Our built-in reader of one stream for one remote SEDP writer.
+pub struct SedpReader {
+    /// SEDP_PUBLICATIONS or SEDP_SUBSCRIPTIONS: the stream this reader belongs to.
+    pub stream: u64
+    pub writer: blood_rtps.Guid
+    pub state: blood_rtps.ReliableReader
+}
+
+/// What the participant counted.
+@derive(Copy, Eq, Show)
+pub struct ParticipantStats {
+    pub spdp_sent: u64
+    pub spdp_received: u64
+    pub sedp_sent: u64
+    pub sedp_received: u64
+    pub samples_received: u64
+    pub expired: u64
+}
+
+/// How the participant is set up.
+@derive(Copy)
+pub struct Config {
+    pub prefix: blood_rtps.GuidPrefix
+    pub domain: u32
+    /// Selects the unicast ports (§ 9.6.2.3): PB + 250·D + 10 + 2·P and PB + 250·D + 11 + 2·P.
+    pub participant_index: u32
+    /// The IPv4 address announced in the locators, as four octets.
+    pub address: [u8; 4]
+    pub lease_s: u32
+    /// How often the announcement is repeated (§ 8.5.3.1: about every lease / 3).
+    pub announce_every_ns: u64
+    /// How often the reliable writers send a HEARTBEAT when they have a history.
+    pub heartbeat_every_ns: u64
+    pub now_ns: u64
+}
+
+pub fn Participant.guid(p: Participant) -> blood_rtps.Guid {
+    blood_rtps.Guid { prefix: p.config.prefix, entity_id: blood_rtps.ENTITYID_PARTICIPANT }
+}
+
+/// The two SEDP streams of a participant: the announcements of its writers, and of its readers.
+pub const SEDP_PUBLICATIONS: u64 = 0
+pub const SEDP_SUBSCRIPTIONS: u64 = 1
+
+/// The stream a writer announces in, and a reader.
+fn sedp_stream(writer: bool) -> u64 {
+    if writer { SEDP_PUBLICATIONS } else { SEDP_SUBSCRIPTIONS }
+}
+
+/// The built-in writer entity of a stream: what our announcements are sent from.
+fn sedp_writer_entity(stream: u64) -> blood_rtps.EntityId {
+    if stream == SEDP_PUBLICATIONS { blood_rtps.ENTITYID_SEDP_BUILTIN_PUBLICATIONS_WRITER } else { blood_rtps.ENTITYID_SEDP_BUILTIN_SUBSCRIPTIONS_WRITER }
+}
+
+/// The built-in reader entity of a stream: the readerId of our ACKNACKs.
+fn sedp_reader_entity(stream: u64) -> blood_rtps.EntityId {
+    if stream == SEDP_PUBLICATIONS { blood_rtps.ENTITYID_SEDP_BUILTIN_PUBLICATIONS_READER } else { blood_rtps.ENTITYID_SEDP_BUILTIN_SUBSCRIPTIONS_READER }
+}
+
+/// Our built-in reader of a stream.
+fn sedp_reader_guid(p: Participant, stream: u64) -> blood_rtps.Guid {
+    blood_rtps.Guid { prefix: p.config.prefix, entity_id: sedp_reader_entity(stream) }
+}
+
+/// How many announcements a SEDP writer keeps: TRANSIENT_LOCAL, so every one (§ 2.2.3.4).
+pub const SEDP_HISTORY: u64 = 1024
+
+pub struct Participant {
+    pub config: Config
+    pub metatraffic: blood_rtps.Locator
+    pub default_unicast: blood_rtps.Locator
+    /// Unicast destinations of the announcement besides every known participant: the SPDP
+    /// port of a peer that cannot be reached by multicast.
+    pub peers: Vec<blood_rtps.Locator>
+    pub now_ns: u64
+    pub next_announce_ns: u64
+    pub next_heartbeat_ns: u64
+    pub spdp_sn: u64
+    pub next_entity: u16
+    pub remotes: Vec<RemoteParticipant>
+    pub endpoints: Vec<LocalEndpoint>
+    pub remote_endpoints: Vec<RemoteEndpoint>
+    /// The SEDP writers, indexed by stream: their history is every announcement ever made.
+    pub sedp_writers: Vec<blood_rtps.ReliableWriter>
+    /// Our SEDP readers, indexed by stream, one per remote SEDP writer.
+    pub sedp_readers: Vec<SedpReader>
+    pub stats: ParticipantStats
+}
+
+/// Opens a participant: the unicast ports of its domain and index, empty histories of
+/// announcements, and the first announcement due now.
+pub fn Participant.new(config: Config) -> Result<Participant, str> {
+    let mapping = blood_rtps.DEFAULT_PORT_MAPPING
+    let meta_port = try { blood_rtps.PortMapping.spdp_unicast_port(mapping, config.domain, config.participant_index)? }
+    let user_port = try { blood_rtps.PortMapping.user_unicast_port(mapping, config.domain, config.participant_index)? }
+    let mp = match meta_port {
+        .Ok(m) => m,
+        .Err(_) => return .Err("domain or participant index gives a metatraffic port above 65535"),
+    }
+    let up = match user_port {
+        .Ok(u) => u,
+        .Err(_) => return .Err("domain or participant index gives a user port above 65535"),
+    }
+    let a = config.address
+    let pub_writer = blood_rtps.Guid { prefix: config.prefix, entity_id: blood_rtps.ENTITYID_SEDP_BUILTIN_PUBLICATIONS_WRITER }
+    let sub_writer = blood_rtps.Guid { prefix: config.prefix, entity_id: blood_rtps.ENTITYID_SEDP_BUILTIN_SUBSCRIPTIONS_WRITER }
+    .Ok(Participant {
+        metatraffic: blood_rtps.Locator.udp4(a[0], a[1], a[2], a[3], mp.to_u32()),
+        default_unicast: blood_rtps.Locator.udp4(a[0], a[1], a[2], a[3], up.to_u32()),
+        peers: Vec.new<blood_rtps.Locator>(),
+        now_ns: config.now_ns,
+        next_announce_ns: config.now_ns,
+        next_heartbeat_ns: config.now_ns,
+        spdp_sn: 0,
+        next_entity: 1,
+        remotes: Vec.new<RemoteParticipant>(),
+        endpoints: Vec.new<LocalEndpoint>(),
+        remote_endpoints: Vec.new<RemoteEndpoint>(),
+        sedp_writers: [blood_rtps.ReliableWriter.new(pub_writer, SEDP_HISTORY), blood_rtps.ReliableWriter.new(sub_writer, SEDP_HISTORY)],
+        sedp_readers: Vec.new<SedpReader>(),
+        stats: ParticipantStats { spdp_sent: 0, spdp_received: 0, sedp_sent: 0, sedp_received: 0, samples_received: 0, expired: 0 },
+        config,
+    })
+}
+
+/// The RTPS message header of this participant.
+fn header(p: Participant) -> blood_rtps.MessageHeader {
+    blood_rtps.MessageHeader { version: blood_rtps.PROTOCOL_VERSION, vendor_id: blood_rtps.VENDORID_UNKNOWN, guid_prefix: p.config.prefix }
+}
+
+/// Encodes a message of this participant in little-endian.
+fn encoded(p: Participant, m: blood_rtps.Message) -> Result<Vec<u8>, blood_rtps.Error> {
+    try { blood_rtps.encode(m, .LittleEndian)? }
+}
+
+/// One datagram to each locator, a copy each.
+fn to_each(bytes: Vec<u8>, locators: Vec<blood_rtps.Locator>) -> Vec<Datagram> {
+    let out: Vec<Datagram> = Vec.new<Datagram>()
+    for l in locators {
+        out.push(Datagram { to: l, bytes: bytes.view_of().to_vec() })
+    }
+    out
+}
+
+/// The SPDP datagram of this participant: a DATA from the participant writer, encoded
+/// whole here because a Message holds views of the payload it carries.
+fn spdp_datagram_bytes(mut p: Participant) -> Result<Vec<u8>, blood_rtps.Error> {
+    p.spdp_sn += 1
+    let payload = spdp_payload(Participant.guid(p), p.metatraffic, p.default_unicast, p.config.lease_s, p.config.domain)?
+    let m = blood_rtps.Message.new(header(p))
+    m.push(blood_rtps.Submessage.Data {
+        reader_id: blood_rtps.ENTITYID_SPDP_BUILTIN_PARTICIPANT_READER,
+        writer_id: blood_rtps.ENTITYID_SPDP_BUILTIN_PARTICIPANT_WRITER,
+        writer_sn: blood_rtps.SequenceNumber.from_u64(p.spdp_sn),
+        inline_qos: [],
+        payload: blood_rtps.SerializedPayload.new(payload.view_of()),
+        payload_is_key: false,
+    })
+    encoded(p, m)
+}
+
+/// Where the announcement goes: the configured peers and every known participant, each
+/// locator once.
+fn announce_destinations(p: Participant) -> Vec<blood_rtps.Locator> {
+    let out = p.peers.view_of().to_vec()
+    for r in p.remotes {
+        for l in r.data.metatraffic {
+            if !out.contains(l) {
+                out.push(l)
+            }
+        }
+    }
+    out
+}
+
+/// Sends the participant announcement to the peers and to every known participant.
+pub fn Participant.announce(mut p: Participant) -> Vec<Datagram> {
+    let out: Vec<Datagram> = Vec.new<Datagram>()
+    let bytes = match spdp_datagram_bytes(mut p) {
+        .Ok(b) => b,
+        .Err(_) => return out,
+    }
+    let dests = announce_destinations(p)
+    p.stats.spdp_sent += dests.len()
+    out.append_move(move to_each(bytes, dests))
+    out
+}

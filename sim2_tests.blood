@@ -1,0 +1,199 @@
+// More of the participant between simulated hosts: late participants, leases, withdrawals,
+// restarts, history depth, QoS mismatch, repair in the middle, duplicates. The harness is in
+// sim_tests.blood.
+
+test "a participant that appears late is told every endpoint already announced" {
+    let l = pair_lab(blood_dds.Qos.reliable())
+    let second = l.a.add_writer("U", "Ty", blood_dds.Qos.reliable())
+    let (w2, _) = ok_pair(move second)
+    // B announces; A's answer carries its whole SEDP history, both writers.
+    send_all(mut l.net, 2, l.b.on_timer(start_ns()))
+    pump(mut l)
+    assert l.b.remote_endpoints.len() == 2
+    // B's reader of "T" is matched with the writer of "T" only.
+    assert blood_dds.Participant.matched(l.b, l.r) == 1
+    assert blood_dds.Participant.matched(l.a, l.w) == 1 && blood_dds.Participant.matched(l.a, w2) == 0
+    // A reader B creates now is announced to A at once and matched.
+    let third = l.b.add_reader("U", "Ty", blood_dds.Qos.reliable())
+    let (r2, out) = ok_pair(move third)
+    assert out.len() == 1
+    send_all(mut l.net, 2, out)
+    pump(mut l)
+    assert blood_dds.Participant.matched(l.a, w2) == 1 && blood_dds.Participant.matched(l.b, r2) == 1
+}
+
+test "a participant whose lease ended is forgotten with its endpoints and matches, and is learned again when it announces" {
+    let l = discovered(blood_dds.Qos.reliable())
+    // B falls silent: A's clock passes B's lease of 20 seconds.
+    let t = start_ns() + 21000000000
+    l.net.advance_to(t)
+    send_all(mut l.net, 1, l.a.on_timer(t))
+    pump_host(mut l, 1)
+    assert l.a.remotes.len() == 0 && l.a.remote_endpoints.len() == 0 && l.a.sedp_readers.len() == 0
+    assert blood_dds.Participant.matched(l.a, l.w) == 0 && l.a.stats.expired == 1
+    // A's writer has no reader left to send to.
+    assert a_write(mut l, 1).len() == 0
+    // B announces again: A learns it afresh and, after the HEARTBEATs, matches it.
+    send_all(mut l.net, 2, l.b.on_timer(t))
+    pump(mut l)
+    assert l.a.remotes.len() == 1 && blood_dds.Participant.matched(l.a, l.w) == 1
+    send_all(mut l.net, 1, a_write(mut l, 2))
+    pump(mut l)
+    let got = b_take(mut l)
+    assert got.len() == 1 && got[0].sn == 2 && is_sample(got[0].payload, 2)
+}
+
+test "a participant's SPDP withdrawal forgets it at once" {
+    let l = discovered(blood_dds.Qos.reliable())
+    // B's announcement, with STATUS_INFO disposing it.
+    let payload = blood_dds.spdp_payload(blood_dds.Participant.guid(l.b), l.b.metatraffic, l.b.default_unicast, 20, 37)?
+    let m = blood_rtps.Message.new(blood_rtps.MessageHeader { version: blood_rtps.PROTOCOL_VERSION, vendor_id: blood_rtps.VENDORID_UNKNOWN, guid_prefix: l.b.config.prefix })
+    let flags: Vec<u8> = [blood_rtps.CHANGE_DISPOSE, 0, 0, 0]
+    let qos: Vec<blood_rtps.Parameter> = [blood_rtps.Parameter { id: blood_rtps.PID_STATUS_INFO, value: flags }]
+    m.push(blood_rtps.Submessage.Data {
+        reader_id: blood_rtps.ENTITYID_SPDP_BUILTIN_PARTICIPANT_READER,
+        writer_id: blood_rtps.ENTITYID_SPDP_BUILTIN_PARTICIPANT_WRITER,
+        writer_sn: blood_rtps.SequenceNumber.from_u64(99),
+        inline_qos: qos,
+        payload: blood_rtps.SerializedPayload.new(payload.view_of()),
+        payload_is_key: false,
+    })
+    let bytes = blood_rtps.encode(m, .LittleEndian)?
+    let reply = l.a.on_datagram(bytes, l.b.metatraffic)
+    assert reply.len() == 0
+    assert l.a.remotes.len() == 0 && l.a.remote_endpoints.len() == 0 && l.a.sedp_readers.len() == 0
+    assert blood_dds.Participant.matched(l.a, l.w) == 0
+}
+
+test "an endpoint withdrawn through SEDP is forgotten, and the writer has no reader left to send to" {
+    let l = discovered(blood_dds.Qos.reliable())
+    let res = l.b.remove_endpoint(l.r)
+    let out = ok_sends(move res)
+    // The withdrawal: a DATA with STATUS_INFO, and a HEARTBEAT, in one datagram.
+    assert out.len() == 1
+    send_all(mut l.net, 2, out)
+    pump(mut l)
+    assert l.a.remote_endpoints.len() == 0 && blood_dds.Participant.matched(l.a, l.w) == 0
+    assert a_write(mut l, 1).len() == 0
+}
+
+test "a peer that restarts under a new GUID is discovered and matched afresh" {
+    let l = discovered(blood_dds.Qos.reliable())
+    // B is gone for good; its lease ends unobserved by anyone but A.
+    let t = start_ns() + 21000000000
+    l.net.advance_to(t)
+    send_all(mut l.net, 1, l.a.on_timer(t))
+    pump_host(mut l, 1)
+    assert l.a.remotes.len() == 0
+    // A new host, same role, another GUID prefix: host 3 announces itself to A.
+    let c = ok_p(move blood_dds.Participant.new(host(3, 2)))
+    let _ec = l.net.open()
+    c.peers = [l.a.metatraffic]
+    let cr = c.add_reader("T", "Ty", blood_dds.Qos.reliable())
+    let (r3, _) = ok_pair(move cr)
+    l.others.push(c)
+    send_all(mut l.net, 3, l.others[0].on_timer(t))
+    pump(mut l)
+    assert l.a.remotes.len() == 1 && l.a.remotes[0].data.guid.prefix.bytes[11] == 3
+    assert blood_dds.Participant.matched(l.a, l.w) == 1 && blood_dds.Participant.matched(l.others[0], r3) == 1
+    send_all(mut l.net, 1, a_write(mut l, 1))
+    pump(mut l)
+    let res = l.others[0].take(r3)
+    let got = ok_samples(move res)
+    assert got.len() == 1 && is_sample(got[0].payload, 1)
+    // The old GUID is not resurrected by a stale announcement of B.
+    send_all(mut l.net, 2, l.b.on_timer(t))
+    pump(mut l)
+    assert l.a.remotes.len() == 2
+}
+
+test "a reader with KEEP_LAST 2 holds the two newest samples; a sample lost in the middle is asked for and delivered in order" {
+    let deep = blood_dds.Qos.with_depth(blood_dds.Qos.reliable(), 8).unwrap_or(blood_dds.Qos.reliable())
+    let l = discovered(deep)
+    // 1 arrives; the DATA of 2 is lost, its HEARTBEAT is not; 3 arrives above the gap.
+    send_all(mut l.net, 1, a_write(mut l, 1))
+    send_losing(mut l.net, 1, a_write(mut l, 2), 0)
+    send_all(mut l.net, 1, a_write(mut l, 3))
+    pump(mut l)
+    let got = b_take(mut l)
+    assert got.len() == 3
+    assert got[0].sn == 1 && got[1].sn == 2 && got[2].sn == 3
+    assert is_sample(got[1].payload, 2) && is_sample(got[2].payload, 3)
+    assert l.net.stats.lost == 1
+    // Depth 2: three samples written back to back leave the two newest.
+    let two = blood_dds.Qos.with_depth(blood_dds.Qos.reliable(), 2).unwrap_or(blood_dds.Qos.reliable())
+    let m = discovered(two)
+    for n in 1..4 {
+        send_all(mut m.net, 1, a_write(mut m, n.to_u8()))
+    }
+    pump(mut m)
+    let kept = b_take(mut m)
+    assert kept.len() == 2 && kept[0].sn == 2 && kept[1].sn == 3
+}
+
+test "a BEST_EFFORT writer is not matched with a RELIABLE reader; a RELIABLE writer with a BEST_EFFORT reader is matched, without repair" {
+    let l = pair_lab2(blood_dds.Qos.best_effort(), blood_dds.Qos.reliable())
+    send_all(mut l.net, 1, l.a.on_timer(start_ns()))
+    pump(mut l)
+    tick(mut l)
+    assert blood_dds.Participant.matched(l.a, l.w) == 0 && blood_dds.Participant.matched(l.b, l.r) == 0
+    assert l.a.remote_endpoints.len() == 1 && l.b.remote_endpoints.len() == 1
+    let m = pair_lab2(blood_dds.Qos.reliable(), blood_dds.Qos.best_effort())
+    send_all(mut m.net, 1, m.a.on_timer(start_ns()))
+    pump(mut m)
+    tick(mut m)
+    assert blood_dds.Participant.matched(m.a, m.w) == 1 && blood_dds.Participant.matched(m.b, m.r) == 1
+    match blood_dds.Participant.endpoint(m.b, m.r) {
+        .Some(i) => assert !m.b.endpoints[i].readers[0].reliable,
+        .None => assert false,
+    }
+    // The reader takes no notice of HEARTBEATs: the lost sample is not asked for.
+    send_losing(mut m.net, 1, a_write(mut m, 7), 0)
+    pump(mut m)
+    tick(mut m)
+    tick(mut m)
+    assert b_take(mut m).len() == 0 && m.net.stats.lost == 1
+}
+
+test "a duplicated datagram delivers one sample" {
+    let l = discovered(blood_dds.Qos.reliable())
+    let out = a_write(mut l, 4)
+    l.net.duplicate_next()
+    send_all(mut l.net, 1, out)
+    pump(mut l)
+    let got = b_take(mut l)
+    assert got.len() == 1 && is_sample(got[0].payload, 1) == false && is_sample(got[0].payload, 4)
+    assert l.net.stats.duplicated == 1 && l.b.stats.samples_received == 1
+}
+
+test "one writer, two readers, three sequences: each reader gets every sample once and in order, across a loss" {
+    let deep = blood_dds.Qos.with_depth(blood_dds.Qos.reliable(), 8).unwrap_or(blood_dds.Qos.reliable())
+    let l = discovered(deep)
+    // A second reader on a third host.
+    let c = ok_p(move blood_dds.Participant.new(host(3, 2)))
+    let _ec = l.net.open()
+    c.peers = [l.a.metatraffic]
+    let cr = c.add_reader("T", "Ty", deep)
+    let (r3, _) = ok_pair(move cr)
+    l.others.push(c)
+    send_all(mut l.net, 3, l.others[0].on_timer(start_ns()))
+    pump(mut l)
+    assert blood_dds.Participant.matched(l.a, l.w) == 2 && blood_dds.Participant.matched(l.others[0], r3) == 1
+    // The writer's DATA for the first reader is lost once; its copy for the second arrives.
+    send_all(mut l.net, 1, a_write(mut l, 1))
+    send_losing(mut l.net, 1, a_write(mut l, 2), 0)
+    send_all(mut l.net, 1, a_write(mut l, 3))
+    pump(mut l)
+    tick(mut l)
+    let gb = b_take(mut l)
+    let res = l.others[0].take(r3)
+    let gc = ok_samples(move res)
+    assert gb.len() == 3 && gc.len() == 3
+    assert gb[0].sn == 1 && gb[1].sn == 2 && gb[2].sn == 3
+    assert gc[0].sn == 1 && gc[1].sn == 2 && gc[2].sn == 3
+    assert b_take(mut l).len() == 0
+    let again = l.others[0].take(r3)
+    assert ok_samples(move again).len() == 0
+    assert l.b.stats.samples_received == 3 && l.others[0].stats.samples_received == 3
+    assert l.net.stats.lost == 1
+}

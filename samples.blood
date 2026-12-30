@@ -1,0 +1,158 @@
+namespace blood_dds
+
+// The user data of the local endpoints (RTPS 2.5 §§ 8.4.9, 8.4.12, 10.5): what a writer sends,
+// what a reader has waiting, and what a reader is matched with.
+
+/// A sample on the wire is a whole number of four-octet words (§ 8.3.3.3: every submessage but
+/// the last is padded): the padding follows the encapsulated data, and no decoder reads it.
+/// Returns the payload padded at its end.
+fn pad_to_four(move payload: Vec<u8>) -> Vec<u8> {
+    while payload.len() % 4 != 0 {
+        payload.push(0)
+    }
+    payload
+}
+
+/// Where the readers matched with local endpoint `i` receive user data, each locator once.
+fn reader_locators(p: Participant, i: u64) -> Vec<blood_rtps.Locator> {
+    let out: Vec<blood_rtps.Locator> = Vec.new<blood_rtps.Locator>()
+    for g in p.endpoints[i].matches {
+        match user_locator_of(p, g) {
+            .Some(l) => {
+                if !out.contains(l) {
+                    out.push(l)
+                }
+            },
+            .None => (),
+        }
+    }
+    out
+}
+
+/// The metatraffic locators of the participants whose readers are matched with the local
+/// writer `i`: where its HEARTBEATs go (§ 8.4.7.4).
+fn writer_metatraffic(p: Participant, i: u64) -> Vec<blood_rtps.Locator> {
+    let out: Vec<blood_rtps.Locator> = Vec.new<blood_rtps.Locator>()
+    for g in p.endpoints[i].matches {
+        for l in metatraffic_of(p, g.prefix) {
+            if !out.contains(l) {
+                out.push(l)
+            }
+        }
+    }
+    out
+}
+
+/// Writes a sample from `writer` to every matched reader. A RELIABLE writer keeps the sample
+/// for retransmission, sends the DATA to the readers and a HEARTBEAT after it; a BEST_EFFORT
+/// writer sends the DATA alone.
+pub fn Participant.write(mut p: Participant, writer: blood_rtps.Guid, move payload: Vec<u8>) -> Result<Vec<Datagram>, str> {
+    let i = match Participant.endpoint(p, writer) {
+        .Some(i) => i,
+        .None => return .Err("no endpoint with this GUID"),
+    }
+    if !p.endpoints[i].is_writer {
+        return .Err("the endpoint is not a writer")
+    }
+    let padded = pad_to_four(payload)
+    let pendings: Vec<Pending> = Vec.new<Pending>()
+    if p.endpoints[i].qos.reliable {
+        let (sn, actions) = p.endpoints[i].writer.write(padded)
+        for a in move actions {
+            match a {
+                .Data { sn, .. } => queue_to_each(mut pendings, [a], reader_locators(p, i), p.endpoints[i].writer),
+                _ => queue_to_each(mut pendings, [a], writer_metatraffic(p, i), p.endpoints[i].writer),
+            }
+        }
+    } else {
+        // Best effort: the DATA goes out as it is, to every matched reader; nothing is kept.
+        p.endpoints[i].last_sn += 1
+        let sn = p.endpoints[i].last_sn
+        for l in reader_locators(p, i) {
+            pendings.push(Pending { to: l, action: blood_rtps.Action.Data { writer, reader: .None, sn, kind: blood_rtps.CHANGE_ALIVE }, payload: padded.view_of().to_vec() })
+        }
+    }
+    .Ok(emit(p, pendings))
+}
+
+/// Takes the samples of `reader`, oldest first. The queue is emptied.
+pub fn Participant.take(mut p: Participant, reader: blood_rtps.Guid) -> Result<Vec<Sample>, str> {
+    let i = match Participant.endpoint(p, reader) {
+        .Some(i) => i,
+        .None => return .Err("no endpoint with this GUID"),
+    }
+    if p.endpoints[i].is_writer {
+        return .Err("the endpoint is not a reader")
+    }
+    .Ok(std.mem.take(mut p.endpoints[i].queue))
+}
+
+/// The samples of `reader` as they stand, oldest first. The queue is kept.
+pub fn Participant.read(p: Participant, reader: blood_rtps.Guid) -> Result<Vec<Sample>, str> {
+    let i = match Participant.endpoint(p, reader) {
+        .Some(i) => i,
+        .None => return .Err("no endpoint with this GUID"),
+    }
+    if p.endpoints[i].is_writer {
+        return .Err("the endpoint is not a reader")
+    }
+    let out: Vec<Sample> = Vec.new<Sample>()
+    for s in p.endpoints[i].queue {
+        out.push(Sample { writer: s.writer, sn: s.sn, payload: s.payload.view_of().to_vec(), kind: s.kind })
+    }
+    .Ok(out)
+}
+
+/// How many remote endpoints `endpoint` is matched with.
+pub fn Participant.matched(p: Participant, endpoint: blood_rtps.Guid) -> u64 {
+    match Participant.endpoint(p, endpoint) {
+        .Some(i) => p.endpoints[i].matches.len(),
+        .None => 0,
+    }
+}
+
+/// Forgets the remote endpoint `g`: every local endpoint it was matched with lets it go.
+fn forget_remote_endpoint(mut p: Participant, g: blood_rtps.Guid) {
+    for i in 0..p.endpoints.len() {
+        if p.endpoints[i].is_writer {
+            p.endpoints[i].writer.remove_reader(g)
+        } else {
+            let k = 0
+            while k < p.endpoints[i].readers.len() {
+                if p.endpoints[i].readers[k].writer == g {
+                    p.endpoints[i].readers.try_remove(k)
+                } else {
+                    k += 1
+                }
+            }
+        }
+        let k = 0
+        while k < p.endpoints[i].matches.len() {
+            if p.endpoints[i].matches[k] == g {
+                p.endpoints[i].matches.try_remove(k)
+            } else {
+                k += 1
+            }
+        }
+    }
+}
+
+/// Removes an endpoint. Its withdrawal is announced through SEDP — the same data with
+/// STATUS_INFO disposing it — so that what was matched with it lets it go.
+pub fn Participant.remove_endpoint(mut p: Participant, endpoint: blood_rtps.Guid) -> Result<Vec<Datagram>, str> {
+    let i = match Participant.endpoint(p, endpoint) {
+        .Some(i) => i,
+        .None => return .Err("no endpoint with this GUID"),
+    }
+    let stream = sedp_stream(p.endpoints[i].is_writer)
+    let payload = match endpoint_payload(endpoint, p.endpoints[i].topic, p.endpoints[i].type_name, p.endpoints[i].qos, p.default_unicast) {
+        .Ok(b) => b,
+        .Err(e) => return .Err("$e"),
+    }
+    let (sn, actions) = p.sedp_writers[stream].write_change(payload, blood_rtps.CHANGE_DISPOSE)
+    p.endpoints.try_remove(i)
+    ()
+    let pendings: Vec<Pending> = Vec.new<Pending>()
+    queue_to_each(mut pendings, actions, known_metatraffic(p), p.sedp_writers[stream])
+    .Ok(emit(p, pendings))
+}
