@@ -1,0 +1,109 @@
+# M3 publication — consumer check from GitHub — generated 2026-12-30T22:23:26Z
+# the releases checked: blood-dds v0.2.0, blood-rtps v0.3.0 (versions of their package.blood)
+$ blood pkg add github:mzet97/blood-udp@v0.2.0 --name blood_udp --caps .Net,.Clock
+pkg: added blood_udp
+  Dep { name: "blood_udp", source: .Git { url: "https://github.com/mzet97/blood-udp.git", tag: "v0.2.0" }, caps: [.Clock, .Net] }
+  + blood_udp 0.2.0 (bebf8b2d53af)
+[exit 0]
+$ blood pkg add github:mzet97/blood-dds@v0.2.0 --name blood_dds --caps .Net,.Clock
+pkg: added blood_dds
+  Dep { name: "blood_dds", source: .Git { url: "https://github.com/mzet97/blood-dds.git", tag: "v0.2.0" }, caps: [.Clock, .Net] }
+  + blood_cdr 0.1.1 (f8ea2f463566)
+  + blood_dds 0.2.0 (e72655de500c)
+  + blood_rtps 0.3.0 (4fc13f1bb3d9)
+[exit 0]
+$ blood pkg add github:mzet97/blood-rtps@v0.3.0 --name blood_rtps
+pkg: added blood_rtps
+  Dep { name: "blood_rtps", source: .Git { url: "https://github.com/mzet97/blood-rtps.git", tag: "v0.3.0" } }
+[exit 0]
+$ blood pkg add github:mzet97/blood-cdr@v0.1.1 --name blood_cdr
+pkg: added blood_cdr
+  Dep { name: "blood_cdr", source: .Git { url: "https://github.com/mzet97/blood-cdr.git", tag: "v0.1.1" } }
+[exit 0]
+$ blood pkg lock
+pkg: 4 verified dependencies
+[exit 0]
+--- package.blood
+Package {
+    name: "consumer_check"
+    version: "0.0.0"
+    entry: "consumer_check.main"
+    deps: [Dep { name: "blood_udp", source: .Git { url: "https://github.com/mzet97/blood-udp.git", tag: "v0.2.0" }, caps: [.Clock, .Net] }, Dep { name: "blood_dds", source: .Git { url: "https://github.com/mzet97/blood-dds.git", tag: "v0.2.0" }, caps: [.Clock, .Net] }, Dep { name: "blood_rtps", source: .Git { url: "https://github.com/mzet97/blood-rtps.git", tag: "v0.3.0" } }, Dep { name: "blood_cdr", source: .Git { url: "https://github.com/mzet97/blood-cdr.git", tag: "v0.1.1" } }]
+}
+--- package.lock
+Lock {
+  deps: [
+    LockedDep {
+      name: "blood_cdr"
+      url: "https://github.com/mzet97/blood-cdr.git"
+      version: "0.1.1"
+      ref: "refs/tags/v0.1.1"
+      commit: "f8ea2f463566809a5fde30686d2c30b55bc75e97"
+      hash: "blake3:1c37fd662ec431cfaa0d218b023385eb11d60dd404664b90c0511c7544bef6ed"
+    }
+    LockedDep {
+      name: "blood_dds"
+      url: "https://github.com/mzet97/blood-dds.git"
+      version: "0.2.0"
+      ref: "refs/tags/v0.2.0"
+      commit: "e72655de500c800476da8c4d183ea2d7b1c230cf"
+      hash: "blake3:51ac546e2a0d19de488e57d5825b2d442c3812022335eb094ae08eb82fcd909e"
+      deps: ["blood_cdr", "blood_rtps", "blood_udp"]
+      caps: [.Clock, .Net]
+    }
+    LockedDep {
+      name: "blood_rtps"
+      url: "https://github.com/mzet97/blood-rtps.git"
+      version: "0.3.0"
+      ref: "refs/tags/v0.3.0"
+      commit: "4fc13f1bb3d950124a4effd631b633eb58fb4e01"
+      hash: "blake3:83138f42371416d5f148579fe4e8b4f76564fcd07409974ecfebff670e86d42a"
+    }
+    LockedDep {
+      name: "blood_udp"
+      url: "https://github.com/mzet97/blood-udp.git"
+      version: "0.2.0"
+      ref: "refs/tags/v0.2.0"
+      commit: "bebf8b2d53afe1bb0fbb3c584e1e1200b013e0bf"
+      hash: "blake3:b06fc9ec74201b9c34dd514818ae7bc595a667020c6e38a997e82eae85bfff85"
+      caps: [.Clock, .Net]
+    }
+  ]
+}
+$ blood check
+ok: check
+[exit 0]
+$ blood lint
+ok: 0 lint findings
+[exit 0]
+$ blood build consumer_check.main -o /home/zet/blooddds-lab/bin/consumer_check_m3
+ok: built consumer_check.main -> /home/zet/blooddds-lab/bin/consumer_check_m3
+[exit 0]
+$ /home/zet/blooddds-lab/bin/consumer_check_m3
+consumer_check: #7 octets=40000 out_of_place=0
+consumer_check: typed samples=1 of 40000 octets in 30 fragments at 1344 versions cdr=3 rtps=2.3
+[exit 0]
+
+# M3 publication — GitHub and blood.so — 2026-12-30T22:26Z
+Pushed from the Windows side: blood-rtps main (4fc13f1) and the annotated tag v0.3.0 (4fc13f1);
+blood-udp main (a089512; v0.2.0 stays at bebf8b2 — the commits since are a probe under examples/ and
+its documentation); blood-dds main (e72655d) and the annotated tag v0.2.0 (e72655d), its
+dependencies declared by tag.
+$ gh repo view mzet97/<repo> --json name,url,visibility,licenseInfo,repositoryTopics
+{"license":"MIT License","name":"blood-rtps","topics":["blood-so"],"url":"https://github.com/mzet97/blood-rtps","visibility":"PUBLIC"}
+{"license":"MIT License","name":"blood-dds","topics":["blood","blood-so","dds","pubsub","rtps"],"url":"https://github.com/mzet97/blood-dds","visibility":"PUBLIC"}
+{"license":"MIT License","name":"blood-udp","topics":["blood-so"],"url":"https://github.com/mzet97/blood-udp","visibility":"PUBLIC"}
+$ gh repo edit — description
+  blood-rtps: "DDSI-RTPS 2.5 wire layer for the Blood language: GUIDs, locators, submessages (DATA,
+  DATA_FRAG, HEARTBEAT, HEARTBEAT_FRAG, ACKNACK, GAP, NACK_FRAG, INFO_*, PAD), parameter lists and
+  default ports, with a decoder that cannot run away and the reliability protocol - history,
+  repair, fragmentation - as pure state transitions."
+  blood-dds: "DDS 1.4 over DDSI-RTPS 2.5 for the Blood language: SPDP and SEDP discovery, reliable
+  and best-effort publication, large samples as DATA_FRAGs, TRANSIENT_LOCAL readers, a typed API,
+  interoperating with CycloneDDS - 100% Blood, no FFI."
+blood.so/submit (Playwright), "Check project":
+  https://github.com/mzet97/blood-rtps  -> "mzet97/blood-rtps is already listed." (/project/mzet97--blood-rtps/)
+  https://github.com/mzet97/blood-dds   -> "mzet97/blood-dds is already listed." (/project/mzet97--blood-dds/)
+/project/mzet97--blood-dds/ at 22:25Z: a Source listing, "Source revision a0ba5d4f" — the commit
+of M2. The directory lists repositories, not tags, and looks for tagged projects hourly, so
+v0.3.0 and v0.2.0 appear there after its next check. Nothing was submitted: both are listed.

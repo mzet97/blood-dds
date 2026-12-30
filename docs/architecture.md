@@ -24,10 +24,10 @@ blood_dds  ──►  blood_cdr   (XCDR serialization)
   adds `blood-dds` by tag and runs). Between releases, while the libraries move, the same
   dependencies are `.Git { url: "file:///mnt/d/TI/git/<repo>", branch: "main" }` sources pinned
   by `package.lock`; `blood pkg update <name>` moves a pin after a library commit.
-- Published: `github.com/mzet97/blood-cdr` (v0.1.0, v0.1.1), `blood-rtps` (v0.1.0, v0.2.0),
-  `blood-udp` (v0.1.0, v0.2.0) and `blood-dds` (v0.1.0; v0.1.1 the same library with the
-  README's install recipe corrected), all MIT, topic `blood-so`
-  (`docs/evidence/m1-publish.log`, `m2-publish.log`).
+- Published: `github.com/mzet97/blood-cdr` (v0.1.0, v0.1.1), `blood-rtps` (v0.1.0, v0.2.0,
+  v0.3.0), `blood-udp` (v0.1.0, v0.2.0) and `blood-dds` (v0.1.0; v0.1.1 the same library with
+  the README's install recipe corrected; v0.2.0), all MIT, topic `blood-so`
+  (`docs/evidence/m1-publish.log`, `m2-publish.log`, `m3-publish.log`).
 - **Capabilities.** No library declares `caps` or `grants` of its own (a library may use all of
   std), but `blood_udp` and `blood_dds` use host services (`std.sys.Net`, `std.sys.Poll`,
   `std.sys.Clock`), so every consumer — including `blood_dds` for its transport — grants them

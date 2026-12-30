@@ -1,141 +1,157 @@
 # STATUS
 
-Estado do BloodDDS em 2026-12-30, 05h30 (horário de Brasília). Este arquivo é o primeiro a ser
+Estado do BloodDDS em 2026-12-30, 19h30 (horário de Brasília). Este arquivo é o primeiro a ser
 lido ao retomar: ele diz o que está verificado, o que mudou, o que falhou de forma reproduzível,
 o que falta testar e qual é o próximo comando útil.
 
 ## Último marco verificado
 
-**M2 — SPDP por unicast, SEDP confiável, API tipada, matriz A–F contra o CycloneDDS.** Portão
+**M3 — Reliable nos dados de usuário, TRANSIENT_LOCAL em dados de usuário, fragmentação.** Portão
 de comando verde nos quatro pacotes e em seus `examples/`: `blood check` ok, `blood lint` 0
 achados, `blood test` em dev, `--seeds 0:64`, `--engine native` e `--release` (`blood_cdr` 18
-testes, `blood_udp` 14, `blood_rtps` 41, `blood_dds` 35). A matriz interopera com o CycloneDDS
-0.11 (`cyclonedds-rust` @ `e3d368df`): **B** Blood→Blood 3/3, **C** CycloneDDS→Blood 3/3,
-**D** Blood→CycloneDDS 3/3 pela validação do destinatário, **E** domínio/tópico/tipo/QoS não
-casam (E1–E4) e o controle positivo passa (E5), **F** par reiniciado (lease expira, GUID novo,
-novo match). Auditoria de independência limpa (AUDIT-01/02). As quatro bibliotecas estão
-publicadas no GitHub por tag: `blood-cdr` v0.1.1, `blood-rtps` v0.2.0, `blood-udp` v0.2.0 e
-`blood-dds` v0.1.0 (e v0.1.1, a mesma biblioteca com a receita de instalação do README
-corrigida) — o `blood_dds` declara as dependências por tag `https://`, e um consumidor
-limpo as adiciona do GitHub e roda (`docs/evidence/m2-publish.log`). Critério de avanço
-atendido, com uma pendência declarada: a captura independente do Caso D (ENV-21). Evidências:
-`docs/evidence/m2-*.log`.
+testes, `blood_udp` 14, `blood_rtps` 67, `blood_dds` 46). Matriz G–K contra o CycloneDDS 0.11
+(`cyclonedds-rust` @ `e3d368df`), processos novos: **G** Blood→Blood com 5000 e 40000 octetos
+3/3 cada (12 e 90 DATA_FRAGs — exatamente os fragmentos enviados, nada reenviado); **H**
+CycloneDDS→Blood 3/3 cada (5000 como um DATA; 40000 em 9 DATA_FRAGs, três datagramas de 10
+fragmentos por amostra, sem NACK_FRAG nem retransmissão); **I** Blood→CycloneDDS 3/3 cada, com o
+rastro do par no I3/40000 (30 DATAFRAGs de 1 fragmento, um ACKNACK confirmando por HEARTBEAT,
+nenhum NACKFRAG); **J** leitor TRANSIENT_LOCAL dois segundos atrasado, 8/8 nos quatro
+emparelhamentos (×2) e o controle VOLATILE sem nada (TIMEOUT, como esperado); **K** o CycloneDDS
+como fragmentador (FragmentSize 1344 B, MaxMessageSize 14720 B, dumpado por ele mesmo).
+Auditoria de independência limpa (AUDIT-01/02 também em M3: 76 arquivos `.blood`, só
+`libc.so.6`, Blood→Blood de 40000 octetos sob `env -i`). Publicados por tag no GitHub:
+`blood-rtps` **v0.3.0** (`4fc13f1`) e `blood-dds` **v0.2.0** (`e72655d`, dependências por tag);
+um consumidor limpo adiciona do GitHub, trava e troca uma amostra tipada de 40000 octetos em 30
+fragmentos (`docs/evidence/m3-publish.log`); os dois aparecem como "already listed" no formulário
+do blood.so. Critério de avanço atendido, com uma pendência declarada herdada do M2: a captura
+independente do Caso D (ENV-21). Evidências: `docs/evidence/m3-*.log`.
 
-## O que foi feito neste trecho (de `cf0cd5a` até o fechamento do M2)
+## O que foi feito neste trecho (de `a0ba5d4` até o fechamento do M3)
 
-- **Quatro achados do `blood lint` no BloodDDS** (o gate anterior dizia "lint 0" e estava
-  errado): `take_sample` do assinante com dois `bool` em função pública → `priv fn`; três
-  helpers só de teste em `examples/types.blood` (`unwired_export`) → removidos, o teste chama
-  as funções do trait direto. Agora 0 achados na raiz e em `examples/`.
-- **Diagnóstico errado desfeito.** O commit `6c067d2` do `blood-rtps` havia trocado d2/d3 nas
-  portas de usuário citando uma "Tabela 9.8" que a norma não tem. Baixei a norma formal
-  (OMG DDSI-RTPS 2.5, PDF de 2022-07-01, 206 páginas) e conferi: Tabela 9.15 (built-in) e
-  **Tabela 9.16** (usuário: multicast `+d2`, unicast `+d3 + 2·P`) — exatamente o código
-  original — e o CycloneDDS fixado computa o mesmo (`ddsi_portmapping.c`). Restaurado
-  (`f8b2f28`, `a606639`, `6a8a6c7`) **antes de qualquer tag**; a matriz inteira foi rodada de
-  novo com o mapeamento da norma e passa igual — o lado Blood faz bind e anuncia a mesma porta,
-  logo a troca não mudava nada no que a matriz exercita. O `CHANGELOG` do `blood-rtps` conta o
-  desvio como ele foi.
-- **Citações corrigidas contra o texto da norma**: `AckNack` é § 8.3.8.1 (Tabela 8.40 — "the
-  sequence numbers that appear in the set indicate missing sequence numbers": bit ligado =
-  faltante = pedido, confirmando a correção do bitmap), `InfoDestination` é § 8.3.8.8,
-  `GuidPrefix_t` é § 9.3.1.1, dados de descoberta são § 10.3 (Tabela 10.1, `PL_CDR_LE`), o
-  `kind` de reliability no fio é 1/2 por § 9.3.2.1 (nota 3 da Tabela 9.18) — ou seja, aquelas
-  correções do M2 são **exigência da norma**, não apenas observação contra o CycloneDDS.
-- **`blood_dds` consumível do GitHub.** O Blood 0.0.26 recusa dependência transitiva com
-  `file://` ("only direct root dependencies may use local paths or file:// URLs"); as
-  dependências do `blood_dds` (raiz e `examples/`) passaram a ser as tags publicadas
-  (`https://github.com/mzet97/…`), `blood pkg lock` → 3 verified. Um consumidor declara
-  `blood_udp` como dependência direta com `caps` **antes** de adicionar `blood-dds` (o
-  `blood pkg add` para com "authority approval required (no files modified)" quando uma
-  dependência transitiva precisa de `Grant`) e declara também `blood_rtps`/`blood_cdr`
-  (referência a pacote não declarado é recusada) — está no README e em
-  `docs/environment.md`; a forma com `Grant` escrito à mão também foi verificada.
-- **Documentos reescritos com fatos verificados**: `docs/conformance.md` (ENV-22, ENV-23,
-  AUDIT-01/02 do M2, DISC-03, REL-02, CDR-06, API-01, INTEROP-A…F, PUB-02), `docs/interop.md`
-  (configuração fixa do CycloneDDS, as seis correções e o desvio, matriz, E e F),
-  `docs/environment.md` (ENV-22: índice "none" do CycloneDDS; ENV-23: rajada sem ordem de
-  chegada; fatos novos da linguagem; a fonte da norma), `docs/architecture.md` (**removidas**
-  afirmações de um serviço `Transport` com camadas `.Live`/`.Memory` e de um `IdSource`
-  injetado que não existem no código; o que existe: `Reactor` sobre `Poll` + `TimerHeap`, a
-  `Network` simulada, prefixo de GUID por MD5 do instante de abertura), `README.md` (quick
-  start e exemplo **compilados e executados** antes de escritos), `CHANGELOG.md`.
+- **Fio e transições no `blood-rtps` (v0.3.0)**: `DATA_FRAG`/`HEARTBEAT_FRAG`/`NACK_FRAG` e
+  `FragmentNumberSet` no fio (§§ 9.4.5.5/.8/.14, 8.3.5.7) com a validade de cada tabela;
+  fragmentação como transições puras (§ 8.4.14.1): `set_fragmentation`, `fragment`, `on_data_frag`
+  (remontagem em qualquer ordem e qualquer número de fragmentos por submensagem), `on_heartbeat_frag`,
+  `on_nackfrag`, limites de remontagem (4 amostras, 1 MiB, 30 s) com expiração e `FragStats`.
+- **Saudação e ACKNACK pré-emptivo**: um leitor que casa com um writer VOLATILE antes de qualquer
+  escrita recebe um HEARTBEAT vazio dirigido a ele — o leitor do CycloneDDS inicia um writer
+  VOLATILE no primeiro HEARTBEAT que vê e descarta o que veio antes (ENV-24, `ddsi_receive.c`); um
+  ACKNACK pré-emptivo só é respondido com a amostra para um leitor que não a recebeu antes
+  (`ReaderProxy.sent`) — G passou de 16/120 para 12/90 DATA_FRAGs.
+- **Atraso de resposta (Tabela 8.77, T2/T5/T7; § 8.4.2.1 pede que o tempo seja ajustável)**: o
+  leitor de dados de usuário responde a um HEARTBEAT ou HEARTBEAT_FRAG depois de
+  `R::heartbeatResponseDelay` (500 ms, padrão da norma; `Options.response_delay_ns`), com o que
+  faltar **naquele momento** — o HEARTBEAT pequeno ultrapassa os últimos datagramas de uma amostra
+  grande, e responder na hora pedia fragmentos ainda a caminho (o CycloneDDS reenviava todos). A
+  flag Final torna o HEARTBEAT apenas informativo. `Participant.reply_due` e o `poll` não esperam
+  além do próximo vencimento.
+- **Diagnóstico do caso H/40000 (o achado mais caro do marco)**: com o atraso também nos leitores
+  **SEDP**, o leitor Blood casava 700 ms tarde — o CycloneDDS só envia o histórico SEDP a um leitor
+  confiável depois do ACKNACK dele (`ddsi_writer_add_connection`, ENV-25) — e as três amostras
+  chegavam antes de existir estado de leitor para o writer: nove datagramas decodificados inteiros,
+  nenhum aplicado (`offered=0 held=0 matched=0` no rastro), recuperados só por reparo (90
+  DATA_FRAGs). **Os leitores SEDP voltaram a responder na hora** (ENV-28); com isso o match precede
+  os dados e H/40000 dá 9 DATA_FRAGs sem reparo. Para chegar lá: contadores do kernel (sem erro
+  `Udp InErrors`/`RcvbufErrors`), uma sonda de rajada em `blood-udp` (`examples/probes/burst.blood`:
+  em `10.255.255.254`, `lo` MTU 65536, todo tamanho até 65000 octetos cruza; em `127.0.0.1` nada
+  acima de 1472 — ENV-27), um binário antigo num worktree e o rastro `DDS_TRACE=1` do assinante.
+- **Texto normativo conferido linha a linha antes de citar**: baixei também a **DDS 1.4 formal**
+  (180 páginas; `~/blooddds-lab/spec/dds14.txt`). `DURABILITY` é § 2.2.3.4 — a citação
+  "§ 2.2.3.16" que eu tinha escrito para o leitor tardio TRANSIENT_LOCAL apontava para `LIFESPAN`
+  e foi corrigida. No RTPS 2.5: Tabela 8.77 (T2/T5/T7), Tabela 8.44, § 8.4.14.1, § 8.4.2.1
+  ("must be tunable"), § 8.7.2.2 ("volatile and transient-local durability do not affect the
+  RTPS protocol").
+- **Documentos com fatos verificados**: `docs/conformance.md` (seção M3: REL-03…07, DUR-01,
+  DDS-04, SIM-02, INTEROP-G…K, ENV-24…28, PUB-03; AUDIT-01/02 e ENV-05 estendidos a M3; lacunas
+  para M4–M6), `docs/interop.md` (exemplos `large_pub`/`large_sub`, variáveis, matriz G–K e o que
+  as tentativas encontraram), `docs/architecture.md` (decisões em vigor do M3, limites),
+  `docs/environment.md` (segundo texto normativo, ENV-27, o CycloneDDS como outro lado de dados
+  grandes, fatos da linguagem de M3), `README.md` (status M3, dados grandes, `response_delay_ns`,
+  instalação em v0.2.0/v0.3.0), `CHANGELOG.md` (0.2.0) e os dos pacotes (rtps 0.3.0 com a mudança
+  de API de `on_heartbeat`/`on_heartbeat_frag`; udp com a sonda em `[Unreleased]`).
 
 ## O que está implementado
 
 - `blood_cdr` 0.1.1 (`f8ea2f4`): XCDR1, vetores § 5.1 LE e BE byte a byte, recusas antes de
-  ler/alocar, e a contagem de padding nos options do encapsulamento (XTypes 1.3 § 7.6.3.1.2).
-- `blood_rtps` 0.2.0 (`6a8a6c7`): tipos de fio, cabeçalho, todas as submensagens, listas de
-  parâmetros, portas das Tabelas 9.15/9.16; de codificador que nunca lê além da submensagem;
-  vetor § 5.2 e as 64 truncações; confiabilidade como transições puras, bitmap do ACKNACK pela
-  norma, ACKNACK preemptivo atendido, HEARTBEAT após reparo.
-- `blood_udp` 0.2.0 (`bebf8b2`): recebimento classificado, reator de sockets e temporizadores
-  sobre um `Poll`; simulador de rede com falhas programáveis e relógio virtual.
-- `blood_dds` 0.1.0: QoS, listas de parâmetros, dados de descoberta em `PL_CDR_LE`, o
-  participante puro (SPDP por unicast com lease e retirada; SEDP sobre a camada de
-  confiabilidade; casamento por tópico, tipo e QoS; dados de usuário confiáveis ou best-effort
-  com KEEP_LAST; INFO_DST em todo datagrama), o adaptador de execução (`DomainParticipant`), a
-  API tipada (`TypeSupport`, `Topic<T>`, `DataWriter<T>`, `DataReader<T>`), os exemplos
-  `interop_pub`/`interop_sub` com diagnóstico (`last_refusal`, `last_sedp`) e `explicit_*` do M1.
+  ler/alocar, padding nos options do encapsulamento (XTypes 1.3 § 7.6.3.1.2).
+- `blood_rtps` 0.3.0 (`4fc13f1`): tipos de fio, todas as submensagens (incl. as três de
+  fragmento), listas de parâmetros, portas das Tabelas 9.15/9.16; confiabilidade como transições
+  puras — história, proxies por leitor, ACKNACK pela norma, ACKNACK pré-emptivo atendido uma única
+  vez, HEARTBEAT após reparo e como saudação, fragmentação e remontagem limitada com expiração,
+  NACK_FRAG só para amostra parcialmente retida e só em resposta a HEARTBEAT/HEARTBEAT_FRAG, atraso
+  de resposta com `on_timer`, flag Final.
+- `blood_udp` 0.2.0 (`bebf8b2`; main em `a089512` com a sonda `burst`): recebimento classificado,
+  reator de sockets e temporizadores sobre um `Poll`; simulador de rede com falhas programáveis e
+  relógio virtual.
+- `blood_dds` 0.2.0 (`e72655d`): QoS, listas de parâmetros, dados de descoberta em `PL_CDR_LE`, o
+  participante puro (SPDP por unicast com lease e retirada; SEDP sobre a camada de confiabilidade,
+  leitores SEDP respondendo na hora; casamento por tópico, tipo e QoS; dados de usuário confiáveis
+  ou best-effort com KEEP_LAST; TRANSIENT_LOCAL em dados de usuário; `DATA_FRAG`s de 1344 octetos,
+  um por datagrama de até 1472, remontagem e reparo; INFO_DST em todo datagrama; `reply_due`), o
+  adaptador de execução (`DomainParticipant`, `Options.response_delay_ns`), a API tipada
+  (`TypeSupport`, `Topic<T>`, `DataWriter<T>`, `DataReader<T>`), os exemplos `interop_pub`/`interop_sub`,
+  `large_pub`/`large_sub` (com `DDS_TRACE=1` e o estado da remontagem) e `explicit_*` do M1.
 
 ## Publicação
 
 | Repositório | Tag | Commit | blood.so |
 |---|---|---|---|
-| https://github.com/mzet97/blood-cdr | v0.1.0 / **v0.1.1** | `cfa1057` / `f8ea2f4` | listado ("already listed", Source listing em v0.1.0); v0.1.1 entra na checagem horária |
-| https://github.com/mzet97/blood-rtps | v0.1.0 / **v0.2.0** | `8b5f880` / `6a8a6c7` | listado (idem); v0.2.0 entra na checagem horária |
-| https://github.com/mzet97/blood-udp | v0.1.0 / **v0.2.0** | `f2a3fb2` / `bebf8b2` | listado (idem); v0.2.0 entra na checagem horária |
-| https://github.com/mzet97/blood-dds | **v0.1.0** / **v0.1.1** | `ef3920a` (evidências do M2) / `5d62100` | formulário enviado em 30/12 08:25Z: "is in the source check queue"; listagem após o próximo build |
+| https://github.com/mzet97/blood-cdr | v0.1.0 / **v0.1.1** | `cfa1057` / `f8ea2f4` | listado ("already listed", Source listing em v0.1.0) |
+| https://github.com/mzet97/blood-rtps | v0.1.0 / v0.2.0 / **v0.3.0** | `8b5f880` / `6a8a6c7` / `4fc13f1` | "mzet97/blood-rtps is already listed" (30/12 19h25); a página segue a checagem horária de tags |
+| https://github.com/mzet97/blood-udp | v0.1.0 / **v0.2.0** | `f2a3fb2` / `bebf8b2` | listado (idem); main em `a089512` (sonda `burst`, sem nova tag) |
+| https://github.com/mzet97/blood-dds | v0.1.0 / v0.1.1 / **v0.2.0** | `ef3920a` / `5d62100` / `e72655d` | **listado**: `/project/mzet97--blood-dds/` é uma Source listing (revisão `a0ba5d4`, a do M2, às 19h25); a checagem horária de tags leva a v0.2.0 |
 
-`v0.1.1` é a mesma biblioteca de `v0.1.0` com o README corrigido: a receita de instalação da
-`v0.1.0` mandava adicionar `blood-dds` primeiro e o `blood pkg add` para com exit 3; a tag já
-estava enviada, então não foi movida — o `CHANGELOG` e o `m2-publish.log` contam isso.
-
-Os quatro são públicos, MIT, com o tópico `blood-so`. Um consumidor limpo adiciona
-`blood-dds` do GitHub nas duas tags (e as três bibliotecas que ele resolve), `blood pkg lock`
-→ 4 verified, compila e troca duas amostras tipadas em loopback: `docs/evidence/m2-publish.log`
-(`bash docs/evidence/run-m2.sh publish` mais os metadados do `gh` e o formulário no topo).
-Publicado e verificado em 30/12/2026, 08h20–08h32Z.
+Os quatro são públicos, MIT, com o tópico `blood-so`; as descrições do `blood-rtps` e do
+`blood-dds` no GitHub citam agora a fragmentação e os dados grandes. Um consumidor limpo adiciona
+`blood-dds` v0.2.0 do GitHub (e resolve `blood-rtps` v0.3.0, `blood-udp` v0.2.0, `blood-cdr`
+v0.1.1), `blood pkg lock` → 4 verified, compila e troca uma amostra tipada de 40000 octetos em 30
+fragmentos: `docs/evidence/m3-publish.log` (`bash docs/evidence/run-m3.sh publish` mais os metadados
+do `gh`, as descrições e o formulário no final). Publicado e verificado em 30/12/2026, 19h20–19h27 (Brasília).
 
 ## Falhas reproduzíveis
 
-Nenhuma pendente. Corrigidas neste trecho: os 4 achados de lint; a troca d2/d3 das portas
-(desfeita); as citações de cláusula erradas em comentários e documentos. Do M1 segue válido:
-datagrama acima de **1472 octetos** não cruza o loopback deste WSL2 (MTU 1500; ENV-17), e não
-há ordem de chegada entre sockets nem em rajada dentro de um mesmo socket (ENV-18, ENV-23).
+Nenhuma pendente. Corrigidas neste trecho: os leitores SEDP com atraso de resposta (caso H
+casando tarde); o HEARTBEAT_FRAG respondido na hora (NACK_FRAG por fragmentos a caminho); o ACKNACK
+pré-emptivo reenviando a primeira amostra; a citação "§ 2.2.3.16"; um achado de lint
+(`unused_local`) no commit de release do `blood-rtps`; o programa do consumidor em `run-m3.sh`
+(`decode` recebia `[u8]`, o trait pede `Vec<u8>`). Do M1/M2 seguem válidos: datagrama acima de
+**1472 octetos** não cruza o `loopback0` (ENV-17 — em `10.255.255.254` cruza, ENV-27), e não há
+ordem de chegada entre sockets nem em rajada dentro de um mesmo socket (ENV-18, ENV-23).
 
 ## Pendências conhecidas
 
-- **Captura do Caso D (ENV-21) — ação do dono**: `tshark` sem permissão em `lo`. Uma vez
-  dentro do WSL, respondendo "Yes": `sudo usermod -aG wireshark zet && sudo
-  dpkg-reconfigure wireshark-common`, depois `wsl --shutdown` no Windows; então
-  `bash docs/evidence/run-m2.sh case-d` gera a captura e o dissector. Até lá D fica PARTIAL
-  ("exit 0 e validado pelo destinatário", nunca "visto no fio").
-- **VendorId**: o fio anuncia `VENDORID_UNKNOWN {0,0}`; solicitar identificação de fornecedor à
-  OMG é ação do dono. Observado: o CycloneDDS 0.11 aceita vendor 0 na versão 2.3 e casa.
-- **Listagem no blood.so**: os três do M1 já aparecem ("already listed", Source listings em
-  v0.1.0, checados em 30/12). Falta conferir, depois do próximo build (a cada 4 h) e da
-  checagem horária de tópicos: `blood-dds` em `https://blood.so/project/mzet97--blood-dds/` e
-  as tags novas (cdr v0.1.1, rtps v0.2.0, udp v0.2.0) nas páginas dos três.
-- **Mesmo host**: sem `SO_REUSEADDR` no std, Blood e CycloneDDS não dividem a porta multicast
-  do SPDP; a descoberta é por unicast aos locators que o par anuncia e ao índice fixo do
-  CycloneDDS (ENV-22), ver `docs/interop.md`.
+- **Captura do Caso D (ENV-21) — ação do dono**: `tshark` sem permissão em `lo`. Uma vez dentro do
+  WSL, respondendo "Yes": `sudo usermod -aG wireshark zet && sudo dpkg-reconfigure
+  wireshark-common`, depois `wsl --shutdown` no Windows; então `bash docs/evidence/run-m2.sh
+  case-d` gera a captura e o dissector. Até lá D fica PARTIAL.
+- **VendorId**: o fio anuncia `VENDORID_UNKNOWN {0,0}`; solicitar identificação de fornecedor à OMG
+  é ação do dono. O CycloneDDS 0.11 aceita vendor 0 na versão 2.3 e casa.
+- **Listagem no blood.so**: os quatro repositórios constam ("already listed"). Conferir depois da
+  checagem horária de tags em que revisão as páginas `/project/mzet97--blood-rtps/` e
+  `/project/mzet97--blood-dds/` ficaram (v0.3.0 / v0.2.0).
+- **Lacunas declaradas do M3** (em `docs/conformance.md`, "Known gaps at the end of M3"): o writer
+  empacota um fragmento por datagrama (§ 8.4.14.1 recomenda concatenar — o leitor aceita qualquer
+  número); a remontagem guarda no máximo 4 amostras incompletas; o ACKNACK imediato de uma lacuna
+  pode pedir fragmentos ainda a caminho quando uma amostra pequena ultrapassa uma grande.
 - **Limite conhecido do núcleo**: uma retirada (STATUS_INFO) aplicada antes de o anúncio que ela
-  retira ser reparado não é rastreada — o anúncio, quando chega, é aplicado como vivo.
+  retira ser reparado não é rastreada.
+- **Mesmo host**: sem `SO_REUSEADDR` no std, Blood e CycloneDDS não dividem a porta multicast do
+  SPDP; a descoberta é por unicast aos locators que o par anuncia e ao índice fixo do CycloneDDS
+  (ENV-22), ver `docs/interop.md`.
 - Multicast entre hosts no WSL2 (modo espelhado): não verificado; vai para o M6.
 - Segundo host (servidor): o dono informa IP e SO quando o M6 começar.
 
 ## Testes restantes
 
-No M2: nenhum além da captura do Caso D (bloqueada). Nenhuma linha de `docs/conformance.md`
-está em FAIL; D está em PARTIAL por ENV-21, e PUB-01/PUB-02 estão em PASS com a listagem das
-tags novas pendente do build do site.
+No M3: nenhum além da captura do Caso D (bloqueada). Nenhuma linha de `docs/conformance.md` está em
+FAIL; D está em PARTIAL por ENV-21; PUB-01/02/03 estão em PASS com a revisão das páginas do blood.so
+pendente da checagem horária do site.
 
 ## Próximo comando útil
 
-Depois de confirmar a publicação em `docs/evidence/m2-publish.log` e a listagem em blood.so,
-começar o **M3** — Reliable nos dados de usuário, TransientLocal e fragmentação
-(`DATA_FRAG`/`HEARTBEAT_FRAG`/`NACK_FRAG`, remontagem limitada com expiração) — por TDD em
-`cd /mnt/d/TI/git/blood-rtps && blood test`, com as dependências do `blood_dds` de volta às
-fontes locais `file://` para o desenvolvimento (`git revert`/edição dos dois `package.blood` +
-`blood pkg lock`), e as tags seguintes previstas: `blood-rtps` v0.3.0 e `blood-dds` v0.2.0.
+Começar o **M4** — chaves e instâncias (`PID_KEY_HASH`, CDR da chave + `std.crypto.md5` quando
+maior que 16 octetos), registro, dispose/unregister pela API tipada (`PID_STATUS_INFO`), estados,
+`Deadline`, `Liveliness`, `Lifespan`, `StatusCondition`/`ReadCondition`, `WaitSet`, listeners — por
+TDD em `cd /mnt/d/TI/git/blood-rtps && blood test`, com as dependências do `blood_dds` de volta às
+fontes locais `file://` para o desenvolvimento (edição dos dois `package.blood` + `blood pkg lock`),
+e a tag seguinte prevista: `blood-dds` v0.3.0.

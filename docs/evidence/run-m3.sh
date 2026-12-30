@@ -352,8 +352,8 @@ impl blood_dds.TypeSupport for Reading {
         }
         blood_dds.or_cdr_text(move written)
     }
-    fn decode(payload: [u8]) -> Result<Reading, str> {
-        blood_dds.or_cdr_text(move reading_decode(payload))
+    fn decode(bytes: Vec<u8>) -> Result<Reading, str> {
+        blood_dds.or_cdr_text(move reading_decode(bytes))
     }
 }
 
