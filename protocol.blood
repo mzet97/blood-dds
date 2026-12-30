@@ -22,6 +22,7 @@ fn on_heartbeat(mut p: Participant, mut out: Vec<Pending>, src: blood_rtps.GuidP
             .None => (),
         }
     } else if !writer_id.is_builtin() {
+        p.last_heartbeat = "HEARTBEAT from ${blood_rtps.Guid.text(writer)} first $first_sn last $last_sn count $count"
         for i in 0..p.endpoints.len() {
             if !p.endpoints[i].is_writer {
                 match reader_state_index(p, i, writer) {
@@ -55,6 +56,7 @@ fn on_gap(mut p: Participant, mut out: Vec<Pending>, src: blood_rtps.GuidPrefix,
             .None => (),
         }
     } else if !writer_id.is_builtin() {
+        p.last_heartbeat = "GAP from ${blood_rtps.Guid.text(writer)} start $gap_start"
         for i in 0..p.endpoints.len() {
             if !p.endpoints[i].is_writer {
                 match reader_state_index(p, i, writer) {

@@ -140,7 +140,8 @@ fn run() -> i32 {
     std::thread::sleep(Duration::from_millis(delay_ms));
 
     // RELIABLE (or BEST_EFFORT), KEEP_LAST 16, TRANSIENT_LOCAL when asked: the reader's history
-    // has room for the samples and the marker.
+    // has room for the samples and the marker — and, as in CycloneDDS the depth of a
+    // TRANSIENT_LOCAL history is the DurabilityService's, so does the durable one.
     let mut builder = QosBuilder::new().history(History::KeepLast(16));
     builder = if reliable {
         builder.reliability(Reliability::Reliable, 100_000_000)
@@ -148,7 +149,9 @@ fn run() -> i32 {
         builder.reliability(Reliability::BestEffort, 0)
     };
     if transient_local {
-        builder = builder.durability(Durability::TransientLocal);
+        builder = builder
+            .durability(Durability::TransientLocal)
+            .durability_service(History::KeepLast(16), -1, -1, -1);
     }
     let qos = match builder.build() {
         Ok(q) => q,

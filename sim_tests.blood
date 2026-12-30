@@ -46,6 +46,7 @@ fn ok_p(move r: Result<blood_dds.Participant, str>) -> blood_dds.Participant {
                 stats: blood_dds.ParticipantStats { spdp_sent: 0, spdp_received: 0, sedp_sent: 0, sedp_received: 0, samples_received: 0, expired: 0 },
                 last_refusal: "",
                 last_sedp: "",
+                last_heartbeat: "",
             })
         },
     }

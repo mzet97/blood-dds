@@ -95,7 +95,10 @@ fn run() -> i32 {
     };
 
     // RELIABLE (or BEST_EFFORT), KEEP_LAST 16, TRANSIENT_LOCAL when asked — the QoS of the Blood
-    // side. The history keeps the samples and the marker for a reader that arrives late.
+    // side. The history keeps the samples and the marker for a reader that arrives late. In
+    // CycloneDDS the depth of a TRANSIENT_LOCAL writer's durable history is the one of the
+    // DurabilityService, 1 by default: without the last line a reader that joined late would
+    // find the marker alone.
     let mut builder = QosBuilder::new().history(History::KeepLast(16));
     builder = if reliable {
         builder.reliability(Reliability::Reliable, 100_000_000)
@@ -103,7 +106,9 @@ fn run() -> i32 {
         builder.reliability(Reliability::BestEffort, 0)
     };
     if transient_local {
-        builder = builder.durability(Durability::TransientLocal);
+        builder = builder
+            .durability(Durability::TransientLocal)
+            .durability_service(History::KeepLast(16), -1, -1, -1);
     }
     let qos = match builder.build() {
         Ok(q) => q,

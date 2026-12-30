@@ -152,6 +152,8 @@ pub struct Participant {
     pub last_refusal: str
     /// The last SEDP sample received, for the trace: its kind and its octets.
     pub last_sedp: str
+    /// The last HEARTBEAT or GAP a user writer sent, for the trace.
+    pub last_heartbeat: str
 }
 
 /// Opens a participant: the unicast ports of its domain and index, empty histories of
@@ -188,6 +190,7 @@ pub fn Participant.new(config: Config) -> Result<Participant, str> {
         stats: ParticipantStats { spdp_sent: 0, spdp_received: 0, sedp_sent: 0, sedp_received: 0, samples_received: 0, expired: 0 },
         last_refusal: "",
         last_sedp: "",
+        last_heartbeat: "",
         config,
     })
 }

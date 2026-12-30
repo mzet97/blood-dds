@@ -250,7 +250,7 @@ pub fn counters(p: blood_dds.DomainParticipant, matched: u64) -> str {
         let g = r.data.guid
         known.push(blood_rtps.Guid.text(blood_rtps.Guid.participant(g)))
     }
-    "spdp sent=${s.spdp_sent} rx=${s.spdp_received}  sedp sent=${s.sedp_sent} rx=${s.sedp_received}  samples rx=${s.samples_received}  participants known=${p.core.remotes.len()} expired=${s.expired} [${std.text.join(known, ", ")}]  remote endpoints=${p.core.remote_endpoints.len()}  local endpoints=${p.core.endpoints.len()}  matched=$matched"
+    "spdp sent=${s.spdp_sent} rx=${s.spdp_received}  sedp sent=${s.sedp_sent} rx=${s.sedp_received}  samples rx=${s.samples_received}  participants known=${p.core.remotes.len()} expired=${s.expired} [${std.text.join(known, ", ")}]  remote endpoints=${p.core.remote_endpoints.len()}  local endpoints=${p.core.endpoints.len()}  matched=$matched  last=[${p.core.last_heartbeat}]"
 }
 
 /// True when the participant of `writer` — the writer of the samples read so far — is no
