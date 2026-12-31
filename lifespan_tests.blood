@@ -1,0 +1,200 @@
+// LIFESPAN (DDS 1.4 § 2.2.3.16; RTPS 2.5 § 8.3.8.9): a writer with a lifespan stamps each sample
+// with its source time, which travels as INFO_TS before the DATA — or its first fragment, and a
+// repair of that fragment — and drops the sample from its history once the lifespan has passed;
+// a reader drops it from its queue at the same moment, counting from the source time it
+// received, or from the reception when the writer sent none.
+
+fn one_second() -> u64 {
+    1000000000
+}
+
+/// RELIABLE, depth 8, a lifespan of one second.
+fn lifespan_qos() -> blood_dds.Qos {
+    blood_dds.Qos.with_lifespan(ok_q(move blood_dds.Qos.with_depth(blood_dds.Qos.reliable(), 8)), one_second())
+}
+
+fn decoded(bytes: Vec<u8>) -> blood_rtps.Message fails { blood_rtps.Error } {
+    let stats = blood_rtps.ParseStats.new()
+    let m = blood_rtps.decode(bytes, mut stats)?
+    assert stats.malformed == 0 && stats.invalid_submessages == 0
+    m
+}
+
+fn is_info_ts(m: blood_rtps.Message, k: u64) -> bool {
+    match m.submessages[k] {
+        .InfoTimestamp { .. } => true,
+        _ => false,
+    }
+}
+
+/// The INFO_TS of a message at `k`, in Unix nanoseconds; 0 when there is none.
+fn info_ts_at(m: blood_rtps.Message, k: u64) -> i64 {
+    match m.submessages[k] {
+        .InfoTimestamp { timestamp } => match timestamp {
+            .Some(t) => blood_rtps.Time.to_unix_nanos(t),
+            .None => 0,
+        },
+        _ => 0,
+    }
+}
+
+fn reader_index(l: Lab) -> u64 {
+    blood_dds.Participant.endpoint(l.b, l.r).unwrap_or(0)
+}
+
+fn writer_index(l: Lab) -> u64 {
+    blood_dds.Participant.endpoint(l.a, l.w).unwrap_or(0)
+}
+
+/// A fragment set with a bit for each of `numbers`.
+fn frag_set(numbers: Vec<u32>) -> blood_rtps.FragmentNumberSet {
+    let s = match blood_rtps.FragmentNumberSet.from_base(1) {
+        .Some(s) => s,
+        .None => blood_rtps.FragmentNumberSet.empty(),
+    }
+    for n in numbers {
+        s.insert(n)
+    }
+    s
+}
+
+/// A message from B to A.
+fn from_b(l: Lab) -> blood_rtps.Message {
+    let m = blood_rtps.Message.new(blood_rtps.MessageHeader { version: blood_rtps.PROTOCOL_VERSION, vendor_id: blood_rtps.VENDORID_UNKNOWN, guid_prefix: l.b.config.prefix })
+    m.push(blood_rtps.Submessage.InfoDestination { guid_prefix: l.a.config.prefix })
+    m
+}
+
+/// A message from A to B carrying one DATA of our writer: sequence number `sn`, the sample `n`,
+/// and the source time `ts` as an INFO_TS before it when `ts` is above zero.
+fn data_from_a(l: Lab, sn: u64, n: u8, ts: i64) -> Vec<u8> fails { blood_rtps.Error } {
+    let m = blood_rtps.Message.new(blood_rtps.MessageHeader { version: blood_rtps.PROTOCOL_VERSION, vendor_id: blood_rtps.VENDORID_UNKNOWN, guid_prefix: l.a.config.prefix })
+    m.push(blood_rtps.Submessage.InfoDestination { guid_prefix: l.b.config.prefix })
+    if ts > 0 {
+        m.push(blood_rtps.Submessage.InfoTimestamp { timestamp: .Some(blood_rtps.Time.from_unix_nanos(ts)) })
+    }
+    m.push(blood_rtps.Submessage.Data {
+        reader_id: blood_rtps.ENTITYID_UNKNOWN,
+        writer_id: l.w.entity_id,
+        writer_sn: blood_rtps.SequenceNumber.from_u64(sn),
+        inline_qos: [],
+        payload: blood_rtps.SerializedPayload.new(sample(n)),
+        payload_is_key: false,
+    })
+    blood_rtps.encode(m, .LittleEndian)?
+}
+
+test "a writer with a lifespan stamps each sample with its source time before the DATA; a source time plus the lifespan later, the sample has left the writer's history and the reader's queue" {
+    let l = discovered(lifespan_qos())
+    let t0 = l.net.now_ns
+    let out = a_write(mut l, 1)
+    assert out.len() == 1
+    // INFO_DST, INFO_TS, DATA, HEARTBEAT: the time is the participant's, as Unix nanoseconds.
+    let m = decoded(out[0].bytes)?
+    assert m.submessages.len() == 4 && is_info_ts(m, 1)
+    assert info_ts_at(m, 1) == t0.to_i64()
+    send_all(mut l.net, 1, out)
+    pump(mut l)
+    let ri = reader_index(l)
+    let wi = writer_index(l)
+    assert l.b.endpoints[ri].queue.len() == 1
+    assert l.b.endpoints[ri].queue[0].expires_at_ns == t0 + one_second()
+    assert l.a.endpoints[wi].writer.history.len() == 1
+    // Still there the nanosecond before.
+    fire(mut l, t0 + one_second() - 1)
+    pump(mut l)
+    assert l.b.endpoints[ri].queue.len() == 1 && l.a.endpoints[wi].writer.history.len() == 1
+    // Gone on the moment, on both sides; nothing was told, nothing was sent for it.
+    fire(mut l, t0 + one_second())
+    pump(mut l)
+    assert l.b.endpoints[ri].queue.len() == 0
+    assert l.a.endpoints[wi].writer.history.len() == 0
+    assert l.b.stats.samples_expired == 1 && l.a.stats.samples_expired == 0
+    assert b_take(mut l).len() == 0
+    // A writer without a lifespan stamps nothing: the wire is as before.
+    let plain = discovered(blood_dds.Qos.reliable())
+    let out = a_write(mut plain, 1)
+    let m = decoded(out[0].bytes)?
+    // INFO_DST, DATA, HEARTBEAT
+    assert m.submessages.len() == 3 && !is_info_ts(m, 1)
+}
+
+test "each sample expires by its own source time: three written half a second apart leave one by one" {
+    let l = discovered(lifespan_qos())
+    let t0 = l.net.now_ns
+    send_all(mut l.net, 1, a_write(mut l, 1))
+    pump(mut l)
+    fire(mut l, t0 + 500000000)
+    send_all(mut l.net, 1, a_write(mut l, 2))
+    pump(mut l)
+    fire(mut l, t0 + 2 * one_second())
+    send_all(mut l.net, 1, a_write(mut l, 3))
+    pump(mut l)
+    let ri = reader_index(l)
+    let wi = writer_index(l)
+    // The timer at t0 + 2 s dropped the first two — the second lived until t0 + 1.5 s — before
+    // the third was written; it lives until t0 + 3 s.
+    assert l.b.endpoints[ri].queue.len() == 1 && l.a.endpoints[wi].writer.history.len() == 1
+    assert l.b.endpoints[ri].queue[0].sn == 3 && l.b.stats.samples_expired == 2
+    fire(mut l, t0 + 3 * one_second() - 1)
+    pump(mut l)
+    assert l.b.endpoints[ri].queue.len() == 1 && l.a.endpoints[wi].writer.history.len() == 1
+    fire(mut l, t0 + 3 * one_second())
+    pump(mut l)
+    assert l.b.endpoints[ri].queue.len() == 0 && l.a.endpoints[wi].writer.history.len() == 0
+    assert l.b.stats.samples_expired == 3
+}
+
+test "a fragmented sample carries its source time with its first fragment only, and a repair of that fragment carries it again; the re-assembled sample expires at the same moment" {
+    let l = discovered(lifespan_qos())
+    let t0 = l.net.now_ns
+    let out = ok_sends(move l.a.write(l.w, big_sample(1, 2000)))
+    // Two fragments of 1344 and 656 octets: a datagram each.
+    assert out.len() == 2
+    let first = decoded(out[0].bytes)?
+    let second = decoded(out[1].bytes)?
+    assert is_info_ts(first, 1) && info_ts_at(first, 1) == t0.to_i64()
+    assert !is_info_ts(second, 1)
+    send_all(mut l.net, 1, out)
+    pump(mut l)
+    let ri = reader_index(l)
+    assert l.b.endpoints[ri].queue.len() == 1 && l.b.endpoints[ri].queue[0].expires_at_ns == t0 + one_second()
+    // The reader asks for the first fragment again: the repair is stamped as the first fragment was.
+    let nack = from_b(l)
+    nack.push(blood_rtps.Submessage.NackFrag { reader_id: l.r.entity_id, writer_id: l.w.entity_id, writer_sn: blood_rtps.SequenceNumber.from_u64(1), fragment_number_state: frag_set([1]), count: 1 })
+    let repair = l.a.on_datagram(blood_rtps.encode(nack, .LittleEndian)?, l.b.metatraffic)
+    assert repair.len() == 1
+    let m = decoded(repair[0].bytes)?
+    // INFO_DST, INFO_TS, DATA_FRAG, HEARTBEAT_FRAG
+    assert m.submessages.len() == 4 && is_info_ts(m, 1)
+    assert info_ts_at(m, 1) == t0.to_i64()
+    // A repair of the second fragment is not stamped.
+    let nack2 = from_b(l)
+    nack2.push(blood_rtps.Submessage.NackFrag { reader_id: l.r.entity_id, writer_id: l.w.entity_id, writer_sn: blood_rtps.SequenceNumber.from_u64(1), fragment_number_state: frag_set([2]), count: 2 })
+    let repair2 = l.a.on_datagram(blood_rtps.encode(nack2, .LittleEndian)?, l.b.metatraffic)
+    assert repair2.len() == 1
+    let m2 = decoded(repair2[0].bytes)?
+    assert m2.submessages.len() == 3 && !is_info_ts(m2, 1)
+}
+
+test "a sample that arrives without a source time expires from its reception; one stamped by a clock that stands elsewhere expires by that clock, as the clause warns" {
+    let l = discovered(lifespan_qos())
+    send_all(mut l.net, 1, [blood_dds.Datagram { to: l.b.default_unicast, bytes: data_from_a(l, 1, 7, 0)? }])
+    pump(mut l)
+    let ri = reader_index(l)
+    let now = l.b.now_ns
+    assert l.b.endpoints[ri].queue.len() == 1 && l.b.endpoints[ri].queue[0].expires_at_ns == now + one_second()
+    // Stamped a second before the reader's clock: it expired now — stale on arrival, it is
+    // dropped at once and never queued.
+    send_all(mut l.net, 1, [blood_dds.Datagram { to: l.b.default_unicast, bytes: data_from_a(l, 2, 8, (now - one_second()).to_i64())? }])
+    pump(mut l)
+    assert l.b.endpoints[ri].queue.len() == 1 && l.b.stats.samples_expired == 1
+    // Stamped a second ahead: it lives two seconds.
+    send_all(mut l.net, 1, [blood_dds.Datagram { to: l.b.default_unicast, bytes: data_from_a(l, 3, 9, (now + one_second()).to_i64())? }])
+    pump(mut l)
+    assert l.b.endpoints[ri].queue.len() == 2 && l.b.endpoints[ri].queue[1].expires_at_ns == now + 2 * one_second()
+    // The timer at the same instant keeps both.
+    fire(mut l, now)
+    pump(mut l)
+    assert l.b.endpoints[ri].queue.len() == 2 && l.b.endpoints[ri].queue[0].expires_at_ns == now + one_second()
+}

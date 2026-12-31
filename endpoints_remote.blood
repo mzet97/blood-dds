@@ -106,12 +106,12 @@ fn reader_state_index(p: Participant, i: u64, writer: blood_rtps.Guid) -> Option
 }
 
 /// User data from a user writer (§ 8.4.12.2), for every reader of ours matched with it.
-fn user_data(mut p: Participant, mut out: Vec<Pending>, writer: blood_rtps.Guid, sn: u64, kind: u8, key_hash: Option<[u8; 16]>, key_only: bool, payload: [u8]) {
+fn user_data(mut p: Participant, mut out: Vec<Pending>, writer: blood_rtps.Guid, sn: u64, kind: u8, key_hash: Option<[u8; 16]>, key_only: bool, payload: [u8], ts: Option<blood_rtps.Time>) {
     let meta = metatraffic_of(p, writer.prefix)
     for i in 0..p.endpoints.len() {
         if !p.endpoints[i].is_writer {
             match reader_state_index(p, i, writer) {
-                .Some(k) => receive_user_sample(mut p, mut out, i, k, writer, sn, kind, key_hash, key_only, payload, meta),
+                .Some(k) => receive_user_sample(mut p, mut out, i, k, writer, sn, kind, key_hash, key_only, payload, meta, ts),
                 .None => (),
             }
         }
@@ -122,9 +122,9 @@ fn user_data(mut p: Participant, mut out: Vec<Pending>, writer: blood_rtps.Guid,
 /// sample goes through the reception state, in order, and what it delivers is queued. Else it
 /// is queued as it comes, and an older number is dropped as a duplicate. `key_hash` is the
 /// PID_KEY_HASH the DATA carried and `key_only` its K flag.
-fn receive_user_sample(mut p: Participant, mut out: Vec<Pending>, i: u64, k: u64, writer: blood_rtps.Guid, sn: u64, kind: u8, key_hash: Option<[u8; 16]>, key_only: bool, payload: [u8], meta: Vec<blood_rtps.Locator>) {
+fn receive_user_sample(mut p: Participant, mut out: Vec<Pending>, i: u64, k: u64, writer: blood_rtps.Guid, sn: u64, kind: u8, key_hash: Option<[u8; 16]>, key_only: bool, payload: [u8], meta: Vec<blood_rtps.Locator>, ts: Option<blood_rtps.Time>) {
     if p.endpoints[i].readers[k].reliable {
-        let actions = p.endpoints[i].readers[k].state.on_keyed_change(sn, payload.to_vec(), kind, key_hash)
+        let actions = p.endpoints[i].readers[k].state.on_keyed_change_at(sn, payload.to_vec(), kind, key_hash, ts)
         queue_to_each(mut out, actions, meta, p.endpoints[i].writer)
         deliver_ready(mut p, i, k, writer)
         return
@@ -133,7 +133,7 @@ fn receive_user_sample(mut p: Participant, mut out: Vec<Pending>, i: u64, k: u64
         return
     }
     p.endpoints[i].readers[k].state.last_sn = sn
-    accept_sample(mut p, i, writer, sn, payload.to_vec(), kind, key_hash, key_only)
+    accept_sample(mut p, i, writer, sn, payload.to_vec(), kind, key_hash, key_only, expiry_of(p, i, ts))
 }
 
 /// Moves what the reception state `k` of reader `i` delivered into the reader's queue: each
@@ -141,7 +141,7 @@ fn receive_user_sample(mut p: Participant, mut out: Vec<Pending>, i: u64, k: u64
 fn deliver_ready(mut p: Participant, i: u64, k: u64, writer: blood_rtps.Guid) {
     let ready = std.mem.take(mut p.endpoints[i].readers[k].state.ready)
     for s in move ready {
-        accept_sample(mut p, i, writer, s.sn, s.payload, s.kind, s.key_hash, s.kind != blood_rtps.CHANGE_ALIVE)
+        accept_sample(mut p, i, writer, s.sn, s.payload, s.kind, s.key_hash, s.kind != blood_rtps.CHANGE_ALIVE, expiry_of(p, i, s.timestamp))
     }
 }
 
@@ -150,8 +150,8 @@ fn deliver_ready(mut p: Participant, i: u64, k: u64, writer: blood_rtps.Guid) {
 /// sample is delivered in order and what is still missing is asked for on the next HEARTBEAT
 /// or HEARTBEAT_FRAG (§ 8.4.14.1); under BEST_EFFORT nothing is asked for, and a sample that
 /// completes above a gap is delivered as it is.
-fn receive_user_fragment(mut p: Participant, mut out: Vec<Pending>, i: u64, k: u64, writer: blood_rtps.Guid, sn: u64, first: u32, n: u16, fragment_size: u16, sample_size: u32, kind: u8, key_hash: Option<[u8; 16]>, payload: [u8], meta: Vec<blood_rtps.Locator>) {
-    let actions = p.endpoints[i].readers[k].state.on_keyed_frag(sn, first, n, fragment_size, sample_size, kind, key_hash, payload, p.now_ns)
+fn receive_user_fragment(mut p: Participant, mut out: Vec<Pending>, i: u64, k: u64, writer: blood_rtps.Guid, sn: u64, first: u32, n: u16, fragment_size: u16, sample_size: u32, kind: u8, key_hash: Option<[u8; 16]>, payload: [u8], meta: Vec<blood_rtps.Locator>, ts: Option<blood_rtps.Time>) {
+    let actions = p.endpoints[i].readers[k].state.on_keyed_frag_at(sn, first, n, fragment_size, sample_size, kind, key_hash, payload, p.now_ns, ts)
     if p.endpoints[i].readers[k].reliable {
         queue_to_each(mut out, actions, meta, p.endpoints[i].writer)
         deliver_ready(mut p, i, k, writer)
@@ -166,6 +166,6 @@ fn receive_user_fragment(mut p: Participant, mut out: Vec<Pending>, i: u64, k: u
 fn deliver_unordered(mut p: Participant, i: u64, k: u64, writer: blood_rtps.Guid) {
     let held = std.mem.take(mut p.endpoints[i].readers[k].state.pending)
     for s in move held {
-        accept_sample(mut p, i, writer, s.sn, s.payload, s.kind, s.key_hash, s.kind != blood_rtps.CHANGE_ALIVE)
+        accept_sample(mut p, i, writer, s.sn, s.payload, s.kind, s.key_hash, s.kind != blood_rtps.CHANGE_ALIVE, expiry_of(p, i, s.timestamp))
     }
 }

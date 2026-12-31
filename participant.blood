@@ -41,6 +41,9 @@ pub struct RawSample {
     pub read: bool
     /// When the sample arrived, on the participant's clock.
     pub received_at_ns: u64
+    /// When the sample expires by the reader's LIFESPAN (§ 2.2.3.16): its source time plus the
+    /// lifespan, or its reception when it carried no source time; 0 when it never does.
+    pub expires_at_ns: u64
 }
 
 /// What a local reader keeps for one matched remote writer.
@@ -140,6 +143,8 @@ pub struct ParticipantStats {
     pub sedp_received: u64
     pub samples_received: u64
     pub expired: u64
+    /// Samples a reader dropped because their lifespan had passed (§ 2.2.3.16).
+    pub samples_expired: u64
 }
 
 /// How the participant is set up.
@@ -255,7 +260,7 @@ pub fn Participant.new(move config: Config) -> Result<Participant, str> {
         remote_endpoints: Vec.new<RemoteEndpoint>(),
         sedp_writers: [blood_rtps.ReliableWriter.new(pub_writer, SEDP_HISTORY), blood_rtps.ReliableWriter.new(sub_writer, SEDP_HISTORY)],
         sedp_readers: Vec.new<SedpReader>(),
-        stats: ParticipantStats { spdp_sent: 0, spdp_received: 0, sedp_sent: 0, sedp_received: 0, samples_received: 0, expired: 0 },
+        stats: ParticipantStats { spdp_sent: 0, spdp_received: 0, sedp_sent: 0, sedp_received: 0, samples_received: 0, expired: 0, samples_expired: 0 },
         last_refusal: "",
         last_sedp: "",
         last_heartbeat: "",

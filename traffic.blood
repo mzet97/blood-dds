@@ -27,6 +27,9 @@ pub struct Pending {
     /// The history entry of a Data action, or the fragment of a DataFrag action; empty for
     /// the others.
     pub payload: Vec<u8>
+    /// The source time of the sample the action carries, sent as INFO_TS before it (§ 8.3.8.9):
+    /// a Data action's, a DataFrag action's when it is the first fragment; None for the others.
+    pub timestamp: Option<blood_rtps.Time>
 }
 
 fn no_payload() -> Vec<u8> {
@@ -65,10 +68,15 @@ fn queue_to_each(mut out: Vec<Pending>, move actions: Vec<blood_rtps.Action>, de
             .DataFrag { sn, first, n, .. } => w.fragment(sn, first, n),
             _ => Option<Vec<u8>>.Some(no_payload()),
         }
+        let ts = match a {
+            .Data { sn, .. } => w.timestamp_of(sn),
+            .DataFrag { sn, first, .. } => if first == 1 { w.timestamp_of(sn) } else { Option<blood_rtps.Time>.None },
+            _ => Option<blood_rtps.Time>.None,
+        }
         match bytes {
             .Some(payload) => {
                 for l in dests {
-                    out.push(Pending { to: l, action: action_copy(a), payload: payload.view_of().to_vec() })
+                    out.push(Pending { to: l, action: action_copy(a), payload: payload.view_of().to_vec(), timestamp: ts })
                 }
             },
             .None => (),
@@ -114,7 +122,8 @@ fn message_spans(pendings: Vec<Pending>, idx: Vec<u64>) -> Vec<(u64, u64)> {
     let used: u64 = MESSAGE_OVERHEAD
     for k in 0..idx.len() {
         let i = idx[k]
-        let need = submessage_len(pendings[i].action, pendings[i].payload.len())
+        // An INFO_TS before a stamped sample: its header and the eight octets of the time.
+        let need = submessage_len(pendings[i].action, pendings[i].payload.len()) + (if pendings[i].timestamp is .Some(_) { 12 } else { 0 })
         if k > start && used + need > MAX_MESSAGE_SIZE {
             spans.push((start, k))
             start = k
@@ -160,6 +169,10 @@ fn emit(p: Participant, pendings: Vec<Pending>) -> Vec<Datagram> {
                 let j = 0
                 for k in from..to {
                     if carries_payload(pendings[idx[k]].action) {
+                        match pendings[idx[k]].timestamp {
+                            .Some(t) => m.push(blood_rtps.Submessage.InfoTimestamp { timestamp: .Some(t) }),
+                            .None => (),
+                        }
                         m.push(blood_rtps.action_submessage(pendings[idx[k]].action, held[j].view_of())?)
                         j += 1
                     } else {

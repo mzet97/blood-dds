@@ -15,6 +15,7 @@ pub fn Participant.on_timer(mut p: Participant, now_ns: u64) -> Vec<Datagram> {
     p.now_ns = now_ns
     expire_leases(mut p)
     expire_reassembly(mut p)
+    expire_samples(mut p)
     let out: Vec<Datagram> = Vec.new<Datagram>()
     out.append_move(emit(p, replies(mut p, now_ns)))
     if now_ns >= p.next_announce_ns {

@@ -209,7 +209,7 @@ fn reclaim_instance(mut p: Participant, i: u64) -> bool {
 }
 
 /// A sample as the reader's queue keeps it, before the states are taken down for a collection.
-fn fresh_sample(writer: blood_rtps.Guid, sn: u64, move payload: Vec<u8>, kind: u8, key_hash: Option<[u8; 16]>, instance: Option<u64>, disposed_generation_count: u64, no_writers_generation_count: u64, now: u64) -> RawSample {
+fn fresh_sample(writer: blood_rtps.Guid, sn: u64, move payload: Vec<u8>, kind: u8, key_hash: Option<[u8; 16]>, instance: Option<u64>, disposed_generation_count: u64, no_writers_generation_count: u64, now: u64, expires_at_ns: u64) -> RawSample {
     RawSample {
         writer,
         sn,
@@ -225,14 +225,31 @@ fn fresh_sample(writer: blood_rtps.Guid, sn: u64, move payload: Vec<u8>, kind: u
         latest_no_writers_generation_count: no_writers_generation_count,
         read: false,
         received_at_ns: now,
+        expires_at_ns,
     }
+}
+
+/// When a sample expires on the reader's clock (§ 2.2.3.16): the source time it carried plus the
+/// reader's lifespan, or its reception when it carried none; 0 when the reader has no lifespan.
+/// The source time is the writer's clock: a writer whose clock stands elsewhere expires its
+/// samples elsewhere, as the clause warns.
+fn expiry_of(p: Participant, i: u64, source: Option<blood_rtps.Time>) -> u64 {
+    let lifespan = p.endpoints[i].qos.lifespan_ns
+    if lifespan == 0 {
+        return 0
+    }
+    let from = match source {
+        .Some(t) => mono_of_unix(p, blood_rtps.Time.to_unix_nanos(t)),
+        .None => p.now_ns,
+    }
+    from + lifespan
 }
 
 /// Queues a sample reader `i` received: the instance it belongs to is found or created and the
 /// change is applied to it, the generation counts are taken as they stand (§ 2.2.2.5.1.5), and
 /// the queue keeps the depth per instance. A sample whose key cannot be read is refused, and the
 /// reason is kept in `last_refusal`.
-fn accept_sample(mut p: Participant, i: u64, writer: blood_rtps.Guid, sn: u64, move payload: Vec<u8>, kind: u8, key_hash: Option<[u8; 16]>, key_only: bool) {
+fn accept_sample(mut p: Participant, i: u64, writer: blood_rtps.Guid, sn: u64, move payload: Vec<u8>, kind: u8, key_hash: Option<[u8; 16]>, key_only: bool, expires_at_ns: u64) {
     let resolved: Result<Option<[u8; 16]>, str> = resolve_key(p.endpoints[i].key, key_hash, payload, key_only)
     let key = match resolved {
         .Ok(k) => k,
@@ -264,7 +281,12 @@ fn accept_sample(mut p: Participant, i: u64, writer: blood_rtps.Guid, sn: u64, m
         },
         .None => (),
     }
-    p.endpoints[i].queue.push(fresh_sample(writer, sn, payload, kind, key, instance, dgc, nwgc, p.now_ns))
+    // A sample already expired — a stale one, from a clock ahead of ours — is not queued at all.
+    if expires_at_ns != 0 && expires_at_ns <= p.now_ns && kind == blood_rtps.CHANGE_ALIVE {
+        p.stats.samples_expired += 1
+        return
+    }
+    p.endpoints[i].queue.push(fresh_sample(writer, sn, payload, kind, key, instance, dgc, nwgc, p.now_ns, expires_at_ns))
     p.stats.samples_received += 1
     trim_queue(mut p, i, key)
 }

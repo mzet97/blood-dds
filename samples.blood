@@ -66,8 +66,15 @@ pub fn Participant.write(mut p: Participant, writer: blood_rtps.Guid, move paylo
 fn send_sample_from(mut p: Participant, i: u64, move padded: Vec<u8>, kind: u8, key_hash: Option<[u8; 16]>) -> Vec<Datagram> {
     let writer = p.endpoints[i].guid
     let pendings: Vec<Pending> = Vec.new<Pending>()
+    // The source time of the sample (§ 2.2.3.16), when the writer has a lifespan to count from.
+    let ts: Option<blood_rtps.Time> = if p.endpoints[i].qos.lifespan_ns != 0 {
+        .Some(blood_rtps.Time.from_unix_nanos(unix_of_mono(p, p.now_ns)))
+    } else {
+        .None
+    }
+    p.endpoints[i].last_write_ns = p.now_ns
     if p.endpoints[i].qos.reliable {
-        let (sn, actions) = p.endpoints[i].writer.write_keyed(padded, kind, key_hash)
+        let (sn, actions) = p.endpoints[i].writer.write_keyed_at(padded, kind, key_hash, ts)
         queue_to_each(mut pendings, move actions, reader_locators(p, i), p.endpoints[i].writer)
     } else {
         // Best effort: the DATA goes out as it is, to every matched reader; nothing is kept.
@@ -83,14 +90,16 @@ fn send_sample_from(mut p: Participant, i: u64, move padded: Vec<u8>, kind: u8, 
                 let offset = blood_rtps.fragment_offset(first, FRAGMENT_SIZE)
                 let len = blood_rtps.fragment_len(first, 1, FRAGMENT_SIZE, sample_size)
                 let action = blood_rtps.Action.DataFrag { writer, reader: .None, sn, kind, key_hash, first, n: 1, fragment_size: FRAGMENT_SIZE, sample_size }
+                // The source time travels with the first fragment alone.
+                let first_ts = if first == 1 { ts } else { Option<blood_rtps.Time>.None }
                 for l in dests {
-                    pendings.push(Pending { to: l, action: action_copy(action), payload: padded.view_of()[offset .. offset + len].to_vec() })
+                    pendings.push(Pending { to: l, action: action_copy(action), payload: padded.view_of()[offset .. offset + len].to_vec(), timestamp: first_ts })
                 }
                 first += 1
             }
         } else {
             for l in dests {
-                pendings.push(Pending { to: l, action: blood_rtps.Action.Data { writer, reader: .None, sn, kind, key_hash }, payload: padded.view_of().to_vec() })
+                pendings.push(Pending { to: l, action: blood_rtps.Action.Data { writer, reader: .None, sn, kind, key_hash }, payload: padded.view_of().to_vec(), timestamp: ts })
             }
         }
     }
@@ -254,6 +263,7 @@ pub fn clone_sample(s: RawSample) -> RawSample {
         latest_no_writers_generation_count: s.latest_no_writers_generation_count,
         read: s.read,
         received_at_ns: s.received_at_ns,
+        expires_at_ns: s.expires_at_ns,
     }
 }
 

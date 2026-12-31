@@ -1,0 +1,68 @@
+namespace blood_dds
+
+// What the clock does to the samples (DDS 1.4 § 2.2.3.16 LIFESPAN): the participant's timer
+// drops what expired, from the histories of its writers and the queues of its readers.
+
+/// Drops what expired: from every reliable writer's history the samples whose source time plus
+/// the lifespan passed — written in order with source times in order, they are the oldest ones,
+/// and a reader that asks for one gets a GAP as for any sample the history no longer holds — and
+/// from every reader's queue the samples that expired by the reader's clock. The reader counts
+/// what it dropped; an instance left empty is reclaimed.
+fn expire_samples(mut p: Participant) {
+    for i in 0..p.endpoints.len() {
+        if p.endpoints[i].qos.lifespan_ns != 0 {
+            if p.endpoints[i].is_writer {
+                expire_history(mut p, i)
+            } else {
+                expire_queue(mut p, i)
+            }
+        }
+    }
+}
+
+/// The first sequence number that has not expired in the history of writer `i`, and 0 when none
+/// has: the entries are dropped below it.
+fn first_unexpired(p: Participant, i: u64) -> u64 {
+    let lifespan = p.endpoints[i].qos.lifespan_ns
+    let first: u64 = 0
+    let oldest = true
+    for s in p.endpoints[i].writer.history {
+        if oldest {
+            let expired = match s.timestamp {
+                .Some(t) => mono_of_unix(p, blood_rtps.Time.to_unix_nanos(t)) + lifespan <= p.now_ns,
+                .None => false,
+            }
+            if expired {
+                first = s.sn + 1
+            } else {
+                oldest = false
+            }
+        }
+    }
+    first
+}
+
+fn expire_history(mut p: Participant, i: u64) {
+    if !p.endpoints[i].qos.reliable {
+        return
+    }
+    let first = first_unexpired(p, i)
+    if first > 0 {
+        let _ = p.endpoints[i].writer.remove_up_to(first)
+    }
+}
+
+fn expire_queue(mut p: Participant, i: u64) {
+    let before = p.endpoints[i].queue.len()
+    let j: u64 = 0
+    while j < p.endpoints[i].queue.len() {
+        let at = p.endpoints[i].queue[j].expires_at_ns
+        if at != 0 && at <= p.now_ns {
+            p.endpoints[i].queue.try_remove(j)
+        } else {
+            j += 1
+        }
+    }
+    p.stats.samples_expired += before - p.endpoints[i].queue.len()
+    reclaim_instances(mut p, i)
+}

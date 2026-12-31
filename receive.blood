@@ -90,21 +90,24 @@ pub fn Participant.on_datagram(mut p: Participant, move bytes: Vec<u8>, from: bl
     let raw: Vec<Datagram> = Vec.new<Datagram>()
     let src = m.header.guid_prefix
     let for_me = true
+    // The source time an INFO_TS gives to what follows it in the message (§ 8.3.8.9).
+    let ts: Option<blood_rtps.Time> = .None
     for i in 0..m.submessages.len() {
         if !for_me {
             break
         }
         match m.submessages[i] {
             .InfoSource { guid_prefix, .. } => src = guid_prefix,
+            .InfoTimestamp { timestamp } => ts = timestamp,
             .InfoDestination { guid_prefix } => {
                 if guid_prefix != blood_rtps.GUID_PREFIX_UNKNOWN && guid_prefix != p.config.prefix {
                     for_me = false
                 }
             },
             .Data { reader_id, writer_id, writer_sn, inline_qos, payload: .Some(pl), payload_is_key, .. } =>
-                on_data(mut p, mut pendings, mut raw, src, reader_id, writer_id, writer_sn.to_u64() ?? 0, inline_qos, payload_is_key, pl.bytes, from),
+                on_data(mut p, mut pendings, mut raw, src, reader_id, writer_id, writer_sn.to_u64() ?? 0, inline_qos, payload_is_key, pl.bytes, from, ts),
             .DataFrag { reader_id, writer_id, writer_sn, fragment_starting_num, fragments_in_submessage, fragment_size, sample_size, inline_qos, payload, .. } =>
-                on_data_frag(mut p, mut pendings, src, reader_id, writer_id, writer_sn.to_u64() ?? 0, fragment_starting_num, fragments_in_submessage, fragment_size, sample_size, inline_qos, payload),
+                on_data_frag(mut p, mut pendings, src, reader_id, writer_id, writer_sn.to_u64() ?? 0, fragment_starting_num, fragments_in_submessage, fragment_size, sample_size, inline_qos, payload, ts),
             .Heartbeat { reader_id, writer_id, first_sn, last_sn, count, is_final, .. } =>
                 on_heartbeat(mut p, mut pendings, src, reader_id, writer_id, first_sn.to_u64() ?? 0, last_sn.to_u64() ?? 0, count, is_final),
             .HeartbeatFrag { reader_id, writer_id, writer_sn, last_fragment_num, count, .. } =>
@@ -124,7 +127,7 @@ pub fn Participant.on_datagram(mut p: Participant, move bytes: Vec<u8>, from: bl
 
 /// A DATA_FRAG submessage (§ 8.3.8.3): only user data is fragmented — the discovery payloads
 /// are small and travel whole — so it goes to every reader of ours matched with the writer.
-fn on_data_frag(mut p: Participant, mut out: Vec<Pending>, src: blood_rtps.GuidPrefix, reader_id: blood_rtps.EntityId, writer_id: blood_rtps.EntityId, sn: u64, first: u32, n: u16, fragment_size: u16, sample_size: u32, inline_qos: Vec<blood_rtps.Parameter>, payload: [u8]) {
+fn on_data_frag(mut p: Participant, mut out: Vec<Pending>, src: blood_rtps.GuidPrefix, reader_id: blood_rtps.EntityId, writer_id: blood_rtps.EntityId, sn: u64, first: u32, n: u16, fragment_size: u16, sample_size: u32, inline_qos: Vec<blood_rtps.Parameter>, payload: [u8], ts: Option<blood_rtps.Time>) {
     if src == p.config.prefix || writer_id.is_builtin() {
         return
     }
@@ -133,7 +136,7 @@ fn on_data_frag(mut p: Participant, mut out: Vec<Pending>, src: blood_rtps.GuidP
     for i in 0..p.endpoints.len() {
         if !p.endpoints[i].is_writer {
             match reader_state_index(p, i, writer) {
-                .Some(k) => receive_user_fragment(mut p, mut out, i, k, writer, sn, first, n, fragment_size, sample_size, status_flags(inline_qos), inline_hash(inline_qos), payload, meta),
+                .Some(k) => receive_user_fragment(mut p, mut out, i, k, writer, sn, first, n, fragment_size, sample_size, status_flags(inline_qos), inline_hash(inline_qos), payload, meta, ts),
                 .None => (),
             }
         }
@@ -142,7 +145,7 @@ fn on_data_frag(mut p: Participant, mut out: Vec<Pending>, src: blood_rtps.GuidP
 
 /// A DATA submessage: a participant's announcement, an endpoint's, or user data for one of our
 /// readers. From this participant itself it is an echo and changes nothing.
-fn on_data(mut p: Participant, mut out: Vec<Pending>, mut raw: Vec<Datagram>, src: blood_rtps.GuidPrefix, reader_id: blood_rtps.EntityId, writer_id: blood_rtps.EntityId, sn: u64, inline_qos: Vec<blood_rtps.Parameter>, payload_is_key: bool, payload: [u8], from: blood_rtps.Locator) {
+fn on_data(mut p: Participant, mut out: Vec<Pending>, mut raw: Vec<Datagram>, src: blood_rtps.GuidPrefix, reader_id: blood_rtps.EntityId, writer_id: blood_rtps.EntityId, sn: u64, inline_qos: Vec<blood_rtps.Parameter>, payload_is_key: bool, payload: [u8], from: blood_rtps.Locator, ts: Option<blood_rtps.Time>) {
     if src == p.config.prefix {
         return
     }
@@ -153,7 +156,7 @@ fn on_data(mut p: Participant, mut out: Vec<Pending>, mut raw: Vec<Datagram>, sr
     } else if is_sedp_writer(writer_id) {
         sedp_data(mut p, mut out, writer, sn, kind, payload)
     } else if !writer_id.is_builtin() {
-        user_data(mut p, mut out, writer, sn, kind, inline_hash(inline_qos), payload_is_key, payload)
+        user_data(mut p, mut out, writer, sn, kind, inline_hash(inline_qos), payload_is_key, payload, ts)
     }
 }
 
