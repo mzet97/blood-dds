@@ -174,7 +174,7 @@ pub fn complain(who: str, line: str) needs { std.sys.Stdio } {
 
 /// RELIABLE (or BEST_EFFORT), VOLATILE (or TRANSIENT_LOCAL), KEEP_LAST 16: room for ten samples and the marker.
 pub fn qos(cfg: Config) -> blood_dds.Qos {
-    blood_dds.Qos { reliable: cfg.reliable, transient_local: cfg.transient_local, depth: 16 }
+    blood_dds.Qos { reliable: cfg.reliable, transient_local: cfg.transient_local, depth: 16, deadline_ns: 0, liveliness: .AUTOMATIC, lease_ns: 0, lifespan_ns: 0 }
 }
 
 /// Opens the participant of `cfg`: the address bound and announced, the lowest free index

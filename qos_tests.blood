@@ -1,0 +1,188 @@
+// The timed QoS policies (DDS 1.4 §§ 2.2.3.7 DEADLINE, 2.2.3.11 LIVELINESS, 2.2.3.16 LIFESPAN;
+// RTPS 2.5 § 9.6.4): how they travel in an endpoint's announcement, how an announcement's are
+// read, which writer serves which reader, and what a refused match leaves behind.
+
+fn timed() -> blood_dds.Qos {
+    let q = blood_dds.Qos.with_deadline(blood_dds.Qos.reliable(), 250000000)
+    let q = blood_dds.Qos.with_liveliness(q, .MANUAL_BY_TOPIC, 2000000000)
+    blood_dds.Qos.with_lifespan(q, 1500000000)
+}
+
+fn some_locator() -> blood_rtps.Locator {
+    blood_rtps.Locator.udp4(10, 0, 0, 1, 7410)
+}
+
+fn param(params: Vec<blood_rtps.Parameter>, id: u16) -> Vec<u8> {
+    blood_dds.parameter_bytes(params, id) ?? []
+}
+
+fn bytes_are(a: Vec<u8>, b: Vec<u8>) -> bool {
+    std.bytes.eq(a, b)
+}
+
+fn refused_by(offered: blood_dds.Qos, requested: blood_dds.Qos) -> str {
+    match blood_dds.Qos.compatible(offered, requested) {
+        .Ok(_) => "",
+        .Err(m) => m,
+    }
+}
+
+/// The parameter list of a payload; a failure fails the test.
+fn parameters_of(payload: Vec<u8>) -> Vec<blood_rtps.Parameter> {
+    let stats = blood_rtps.ParseStats.new()
+    match blood_dds.payload_parameters(payload.view_of(), mut stats) {
+        .Ok(p) => p,
+        .Err(m) => {
+            assert m == ""
+            []
+        },
+    }
+}
+
+/// An endpoint announcement read back; a failure fails the test.
+fn parsed_refused(payload: Vec<u8>) -> str {
+    let stats = blood_rtps.ParseStats.new()
+    match blood_dds.parse_endpoint(payload.view_of(), mut stats) {
+        .Ok(_) => "",
+        .Err(m) => m,
+    }
+}
+
+fn parsed(payload: Vec<u8>) -> blood_dds.EndpointData {
+    let stats = blood_rtps.ParseStats.new()
+    match blood_dds.parse_endpoint(payload.view_of(), mut stats) {
+        .Ok(d) => d,
+        .Err(m) => {
+            assert m == ""
+            blood_dds.EndpointData { guid: blood_dds.no_guid(), topic: "", type_name: "", qos: blood_dds.Qos.reliable(), is_writer: false, unicast: [] }
+        },
+    }
+}
+
+test "Deadline, Liveliness and Lifespan travel in a SEDP announcement as § 9.6.4 writes them: durations in seconds and 32nds" {
+    let payload = blood_dds.endpoint_payload(blood_dds.no_guid(), "T", "Ty", timed(), some_locator())?
+    let params = parameters_of(payload)
+    // Liveliness: the kind, then the lease — MANUAL_BY_TOPIC (2), two seconds.
+    assert bytes_are(param(params, blood_rtps.PID_LIVELINESS), [0x02u8, 0, 0, 0, 0x02, 0, 0, 0, 0, 0, 0, 0].to_vec())
+    // Deadline: a quarter of a second — no seconds, a fraction of 2^30.
+    assert bytes_are(param(params, blood_rtps.PID_DEADLINE), [0u8, 0, 0, 0, 0, 0, 0, 0x40].to_vec())
+    // Lifespan: a second and a half.
+    assert bytes_are(param(params, blood_rtps.PID_LIFESPAN), [0x01u8, 0, 0, 0, 0, 0, 0, 0x80].to_vec())
+    // The defaults stay home: a plain writer announces AUTOMATIC with an infinite lease —
+    // DDS_DURATION_INFINITE on the wire — and no period and no lifespan at all.
+    let plain = blood_dds.endpoint_payload(blood_dds.no_guid(), "T", "Ty", blood_dds.Qos.reliable(), some_locator())?
+    let params = parameters_of(plain)
+    assert param(params, blood_rtps.PID_DEADLINE).len() == 0
+    assert param(params, blood_rtps.PID_LIFESPAN).len() == 0
+    assert bytes_are(param(params, blood_rtps.PID_LIVELINESS), [0u8, 0, 0, 0, 0xff, 0xff, 0xff, 0x7f, 0xff, 0xff, 0xff, 0xff].to_vec())
+}
+
+test "an announcement's policies are read back; the absent ones take their defaults, a fraction rounds to nanoseconds, and a liveliness kind that is not on the wire is refused" {
+    let g = blood_rtps.Guid { prefix: blood_rtps.GuidPrefix.of([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7]), entity_id: blood_rtps.EntityId { key: [0, 0, 1], kind: blood_rtps.USER_WRITER_WITH_KEY } }
+    let payload = blood_dds.endpoint_payload(g, "T", "Ty", timed(), some_locator())?
+    let data = parsed(payload)
+    assert data.qos.deadline_ns == 250000000 && data.qos.lifespan_ns == 1500000000
+    assert data.qos.liveliness == blood_dds.LivelinessKind.MANUAL_BY_TOPIC && data.qos.lease_ns == 2000000000
+    assert data.qos.reliable && !data.qos.transient_local && data.qos.depth == 1
+    let plain = blood_dds.endpoint_payload(g, "T", "Ty", blood_dds.Qos.reliable(), some_locator())?
+    let data = parsed(plain)
+    assert data.qos.deadline_ns == 0 && data.qos.lifespan_ns == 0 && data.qos.lease_ns == 0
+    assert data.qos.liveliness == blood_dds.LivelinessKind.AUTOMATIC
+    // What a peer may write: GUID, topic and type, and the policies as octets.
+    let params: Vec<blood_rtps.Parameter> = [
+        blood_dds.p_guid(blood_rtps.PID_ENDPOINT_GUID, g),
+        blood_dds.p_text(blood_rtps.PID_TOPIC_NAME, "T"),
+        blood_dds.p_text(blood_rtps.PID_TYPE_NAME, "Ty"),
+        // A lease of 0x80000000 is half a second; a period of 3 s and 2^31 is three and a half.
+        blood_dds.p_bytes(blood_rtps.PID_LIVELINESS, [0x01u8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x80].to_vec()),
+        blood_dds.p_duration(blood_rtps.PID_DEADLINE, 3, 0x80000000),
+        blood_dds.p_duration(blood_rtps.PID_LIFESPAN, -1, 0xffffffff),
+    ]
+    let bare = blood_dds.cdr_le_parameters(params)?
+    let data = parsed(bare)
+    assert data.qos.liveliness == blood_dds.LivelinessKind.MANUAL_BY_PARTICIPANT && data.qos.lease_ns == 500000000
+    assert data.qos.deadline_ns == 3500000000
+    // A negative lifespan is no lifespan.
+    assert data.qos.lifespan_ns == 0
+    // A kind that does not exist.
+    let bad: Vec<blood_rtps.Parameter> = [
+        blood_dds.p_guid(blood_rtps.PID_ENDPOINT_GUID, g),
+        blood_dds.p_text(blood_rtps.PID_TOPIC_NAME, "T"),
+        blood_dds.p_text(blood_rtps.PID_TYPE_NAME, "Ty"),
+        blood_dds.p_bytes(blood_rtps.PID_LIVELINESS, [0x07u8, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0].to_vec()),
+    ]
+    let bad_payload = blood_dds.cdr_le_parameters(bad)?
+    assert parsed_refused(bad_payload) == "PID_LIVELINESS: unknown kind 7"
+}
+
+test "a writer serves a reader when it offers a deadline no longer, a liveliness kind no weaker and a lease no longer than the reader requests; the refusal names the policy" {
+    let r = blood_dds.Qos.reliable()
+    let second: u64 = 1000000000
+    assert refused_by(blood_dds.Qos.with_deadline(r, 2 * second), blood_dds.Qos.with_deadline(r, second)) == "DeadlineQosPolicy: the writer offers 2 s and the reader requests 1 s"
+    assert refused_by(blood_dds.Qos.with_deadline(r, second), blood_dds.Qos.with_deadline(r, 2 * second)) == ""
+    // An infinite period offered serves no finite one; anything serves an infinite request.
+    assert refused_by(r, blood_dds.Qos.with_deadline(r, second)) == "DeadlineQosPolicy: the writer offers infinite and the reader requests 1 s"
+    assert refused_by(blood_dds.Qos.with_deadline(r, second), r) == ""
+    // The kinds are ordered AUTOMATIC < MANUAL_BY_PARTICIPANT < MANUAL_BY_TOPIC.
+    assert refused_by(blood_dds.Qos.with_liveliness(r, .AUTOMATIC, second), blood_dds.Qos.with_liveliness(r, .MANUAL_BY_TOPIC, second)) == "LivelinessQosPolicy: the writer offers AUTOMATIC and the reader requests MANUAL_BY_TOPIC"
+    assert refused_by(blood_dds.Qos.with_liveliness(r, .MANUAL_BY_PARTICIPANT, second), blood_dds.Qos.with_liveliness(r, .MANUAL_BY_TOPIC, second)) == "LivelinessQosPolicy: the writer offers MANUAL_BY_PARTICIPANT and the reader requests MANUAL_BY_TOPIC"
+    assert refused_by(blood_dds.Qos.with_liveliness(r, .MANUAL_BY_TOPIC, second), blood_dds.Qos.with_liveliness(r, .AUTOMATIC, second)) == ""
+    // The lease: the writer's must be the shorter.
+    assert refused_by(blood_dds.Qos.with_liveliness(r, .MANUAL_BY_PARTICIPANT, 5 * second), blood_dds.Qos.with_liveliness(r, .MANUAL_BY_PARTICIPANT, 2 * second)) == "LivelinessQosPolicy: the writer offers a lease of 5 s and the reader requests 2 s"
+    assert refused_by(blood_dds.Qos.with_liveliness(r, .MANUAL_BY_PARTICIPANT, 2 * second), blood_dds.Qos.with_liveliness(r, .MANUAL_BY_PARTICIPANT, 5 * second)) == ""
+    // The lifespan is no one's business but the writer's.
+    assert refused_by(blood_dds.Qos.with_lifespan(r, second), blood_dds.Qos.with_lifespan(r, 100 * second)) == ""
+    // What a policy set says of itself.
+    let q = blood_dds.Qos.with_deadline(blood_dds.Qos.with_liveliness(blood_dds.Qos.with_lifespan(r, 1500000000), .MANUAL_BY_PARTICIPANT, 2000000000), 250000000)
+    assert blood_dds.Qos.text(q) == "reliability RELIABLE durability VOLATILE history KEEP_LAST 1 deadline 250 ms liveliness MANUAL_BY_PARTICIPANT lease 2 s lifespan 1500 ms"
+    assert blood_dds.Qos.text(r) == "reliability RELIABLE durability VOLATILE history KEEP_LAST 1 deadline infinite liveliness AUTOMATIC lease infinite lifespan infinite"
+}
+
+test "a writer and a reader whose deadline or liveliness do not agree never match, and each is told of the incompatibility once, by policy; policies that agree match" {
+    let second: u64 = 1000000000
+    let r = blood_dds.Qos.reliable()
+    // The writer offers 2 s; the reader expects a sample every 1 s.
+    let l = pair_lab2(blood_dds.Qos.with_deadline(r, 2 * second), blood_dds.Qos.with_deadline(r, second))
+    send_all(mut l.net, 1, l.a.on_timer(start_ns()))
+    pump(mut l)
+    tick(mut l)
+    assert blood_dds.Participant.matched(l.a, l.w) == 0 && blood_dds.Participant.matched(l.b, l.r) == 0
+    match blood_dds.Participant.endpoint(l.a, l.w) {
+        .Some(i) => {
+            assert l.a.endpoints[i].statuses.incompatible.total_count == 1
+            assert l.a.endpoints[i].statuses.incompatible.last_policy == .Some(blood_dds.PolicyId.DEADLINE)
+        },
+        .None => assert false,
+    }
+    match blood_dds.Participant.endpoint(l.b, l.r) {
+        .Some(i) => {
+            assert l.b.endpoints[i].statuses.incompatible.total_count == 1
+            assert l.b.endpoints[i].statuses.incompatible.last_policy == .Some(blood_dds.PolicyId.DEADLINE)
+        },
+        .None => assert false,
+    }
+    // The writer is automatic; the reader wants the topic asserted.
+    let k = pair_lab2(blood_dds.Qos.with_liveliness(r, .AUTOMATIC, second), blood_dds.Qos.with_liveliness(r, .MANUAL_BY_TOPIC, second))
+    send_all(mut k.net, 1, k.a.on_timer(start_ns()))
+    pump(mut k)
+    assert blood_dds.Participant.matched(k.a, k.w) == 0 && blood_dds.Participant.matched(k.b, k.r) == 0
+    match blood_dds.Participant.endpoint(k.b, k.r) {
+        .Some(i) => assert k.b.endpoints[i].statuses.incompatible.last_policy == .Some(blood_dds.PolicyId.LIVELINESS),
+        .None => assert false,
+    }
+    // The lease the writer offers is longer than the reader waits.
+    let m = pair_lab2(blood_dds.Qos.with_liveliness(r, .MANUAL_BY_PARTICIPANT, 5 * second), blood_dds.Qos.with_liveliness(r, .MANUAL_BY_PARTICIPANT, 2 * second))
+    send_all(mut m.net, 1, m.a.on_timer(start_ns()))
+    pump(mut m)
+    assert blood_dds.Participant.matched(m.b, m.r) == 0
+    // Control: the same policies on both sides, and a stronger kind with a shorter lease.
+    let ok = pair_lab2(blood_dds.Qos.with_liveliness(blood_dds.Qos.with_deadline(r, second), .MANUAL_BY_TOPIC, second), blood_dds.Qos.with_liveliness(blood_dds.Qos.with_deadline(r, second), .MANUAL_BY_PARTICIPANT, 2 * second))
+    send_all(mut ok.net, 1, ok.a.on_timer(start_ns()))
+    pump(mut ok)
+    tick(mut ok)
+    assert blood_dds.Participant.matched(ok.a, ok.w) == 1 && blood_dds.Participant.matched(ok.b, ok.r) == 1
+    match blood_dds.Participant.endpoint(ok.b, ok.r) {
+        .Some(i) => assert ok.b.endpoints[i].statuses.incompatible.total_count == 0,
+        .None => assert false,
+    }
+}

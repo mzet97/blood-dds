@@ -13,8 +13,8 @@ Lock {
       url: "file:///mnt/d/TI/git/blood-rtps"
       version: "0.3.0"
       ref: "refs/heads/main"
-      commit: "8d6dc938929fee0bd3d7de3de19a9ae6b0e83496"
-      hash: "blake3:fe202d4d17e119b392017517fe9b80071a5aa2ec65bc80a5daf1e3cb2d45be60"
+      commit: "f115d4b08151833088d06f45bb219c61e5173468"
+      hash: "blake3:0a5d3ef4dbfe681a6ef1546772435c75301f87155e9978870ddf2ca9e12dea4a"
     }
     LockedDep {
       name: "blood_udp"

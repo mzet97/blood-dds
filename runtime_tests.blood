@@ -20,7 +20,7 @@ fn rt_payload(n: i32) -> Vec<u8> {
 
 /// RELIABLE, VOLATILE, KEEP_LAST 8: room for the three samples of the exchange.
 fn rt_qos() -> Qos {
-    Qos { reliable: true, transient_local: false, depth: 8 }
+    Qos { reliable: true, transient_local: false, depth: 8, deadline_ns: 0, liveliness: .AUTOMATIC, lease_ns: 0, lifespan_ns: 0 }
 }
 
 /// Pumps both participants, alternately, until `writer` on `a` and `reader` on `b` are both

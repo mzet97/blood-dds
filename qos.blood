@@ -1,7 +1,9 @@
 namespace blood_dds
 
-// The QoS this milestone offers and requests (DDS 1.4 § 2.2.3): reliability, durability and a
-// history depth. Any other policy is refused by name when it is requested.
+// The QoS this release offers and requests (DDS 1.4 § 2.2.3): reliability, durability, a history
+// depth, and the timed policies — Deadline, Liveliness and Lifespan. Any other policy is refused
+// by name when it is requested. A duration is nanoseconds on the participant's clock; 0 is
+// infinite, the default of each of the three.
 
 /// Values of ReliabilityQosPolicyKind on the wire (RTPS 2.5, PID_RELIABILITY): BEST_EFFORT is 1
 /// and RELIABLE is 2 — one above the values of the DDS API, which is what every implementation
@@ -14,31 +16,101 @@ pub const DURABILITY_TRANSIENT_LOCAL: i32 = 1
 /// Values of HistoryQosPolicyKind on the wire, the same as in the API.
 pub const HISTORY_KEEP_LAST: i32 = 0
 
-/// Reliability, durability and history of one endpoint.
+/// The kind of LIVELINESS (§ 2.2.3.11), in the order the policy's inequality reads them:
+/// AUTOMATIC < MANUAL_BY_PARTICIPANT < MANUAL_BY_TOPIC. The values on the wire (PID_LIVELINESS)
+/// are the same.
+@derive(Copy, Eq, Show)
+pub enum LivelinessKind {
+    AUTOMATIC
+    MANUAL_BY_PARTICIPANT
+    MANUAL_BY_TOPIC
+}
+
+pub fn LivelinessKind.wire(k: LivelinessKind) -> i32 {
+    match k {
+        .AUTOMATIC => 0,
+        .MANUAL_BY_PARTICIPANT => 1,
+        .MANUAL_BY_TOPIC => 2,
+    }
+}
+
+/// The kind a PID_LIVELINESS announced; None when it is none of the three.
+pub fn LivelinessKind.of(kind: i32) -> Option<LivelinessKind> {
+    match kind {
+        0 => .Some(.AUTOMATIC),
+        1 => .Some(.MANUAL_BY_PARTICIPANT),
+        2 => .Some(.MANUAL_BY_TOPIC),
+        _ => .None,
+    }
+}
+
+/// The QosPolicyId_t of the policies this release speaks (DDS 1.4 § 2.2.3, the IDL values), as
+/// an INCOMPATIBLE_QOS status names the policy that did not agree.
+@derive(Copy, Eq, Show)
+pub enum PolicyId {
+    DURABILITY
+    DEADLINE
+    LIVELINESS
+    RELIABILITY
+    HISTORY
+    LIFESPAN
+}
+
+pub fn PolicyId.text(id: PolicyId) -> str {
+    match id {
+        .DURABILITY => "DurabilityQosPolicy",
+        .DEADLINE => "DeadlineQosPolicy",
+        .LIVELINESS => "LivelinessQosPolicy",
+        .RELIABILITY => "ReliabilityQosPolicy",
+        .HISTORY => "HistoryQosPolicy",
+        .LIFESPAN => "LifespanQosPolicy",
+    }
+}
+
+pub fn LivelinessKind.text(k: LivelinessKind) -> str {
+    match k {
+        .AUTOMATIC => "AUTOMATIC",
+        .MANUAL_BY_PARTICIPANT => "MANUAL_BY_PARTICIPANT",
+        .MANUAL_BY_TOPIC => "MANUAL_BY_TOPIC",
+    }
+}
+
+/// Reliability, durability, history and the timed policies of one endpoint.
 @derive(Copy, Eq, Show)
 pub struct Qos {
     /// RELIABLE when true, BEST_EFFORT when false.
     pub reliable: bool
     /// TRANSIENT_LOCAL when true, VOLATILE when false.
     pub transient_local: bool
-    /// KEEP_LAST depth: how many samples a reader keeps, and how many a reliable writer keeps
-    /// for retransmission.
+    /// KEEP_LAST depth: how many samples a reader keeps per instance, and how many a reliable
+    /// writer keeps for retransmission per instance.
     pub depth: u32
+    /// The DEADLINE period (§ 2.2.3.7): the time a reader waits between samples of an instance,
+    /// and the time a writer takes to write one; 0 is infinite.
+    pub deadline_ns: u64
+    /// The LIVELINESS kind (§ 2.2.3.11).
+    pub liveliness: LivelinessKind
+    /// The LIVELINESS lease: how long a reader keeps a writer alive without hearing of it; 0 is
+    /// infinite.
+    pub lease_ns: u64
+    /// The LIFESPAN of a sample (§ 2.2.3.16): how long after its source timestamp it is worth
+    /// delivering; 0 is infinite.
+    pub lifespan_ns: u64
 }
 
-/// BEST_EFFORT, VOLATILE, depth 1.
+/// BEST_EFFORT, VOLATILE, depth 1, no timed policy.
 pub fn Qos.best_effort() -> Qos {
-    Qos { reliable: false, transient_local: false, depth: 1 }
+    Qos { reliable: false, transient_local: false, depth: 1, deadline_ns: 0, liveliness: .AUTOMATIC, lease_ns: 0, lifespan_ns: 0 }
 }
 
-/// RELIABLE, VOLATILE, depth 1.
+/// RELIABLE, VOLATILE, depth 1, no timed policy.
 pub fn Qos.reliable() -> Qos {
-    Qos { reliable: true, transient_local: false, depth: 1 }
+    Qos { reliable: true, transient_local: false, depth: 1, deadline_ns: 0, liveliness: .AUTOMATIC, lease_ns: 0, lifespan_ns: 0 }
 }
 
 /// RELIABLE, TRANSIENT_LOCAL, depth 1: the QoS of the built-in discovery endpoints.
 pub fn Qos.transient_local() -> Qos {
-    Qos { reliable: true, transient_local: true, depth: 1 }
+    Qos { reliable: true, transient_local: true, depth: 1, deadline_ns: 0, liveliness: .AUTOMATIC, lease_ns: 0, lifespan_ns: 0 }
 }
 
 /// The same policies with a KEEP_LAST depth; 0 is not a depth.
@@ -46,7 +118,22 @@ pub fn Qos.with_depth(q: Qos, depth: u32) -> Result<Qos, str> {
     if depth == 0 {
         return .Err("HistoryQosPolicy: depth must be at least 1")
     }
-    .Ok(Qos { reliable: q.reliable, transient_local: q.transient_local, depth })
+    .Ok(Qos { reliable: q.reliable, transient_local: q.transient_local, depth, deadline_ns: q.deadline_ns, liveliness: q.liveliness, lease_ns: q.lease_ns, lifespan_ns: q.lifespan_ns })
+}
+
+/// The same policies with a DEADLINE period in nanoseconds; 0 is infinite.
+pub fn Qos.with_deadline(q: Qos, deadline_ns: u64) -> Qos {
+    Qos { reliable: q.reliable, transient_local: q.transient_local, depth: q.depth, deadline_ns, liveliness: q.liveliness, lease_ns: q.lease_ns, lifespan_ns: q.lifespan_ns }
+}
+
+/// The same policies with a LIVELINESS kind and lease in nanoseconds; a lease of 0 is infinite.
+pub fn Qos.with_liveliness(q: Qos, kind: LivelinessKind, lease_ns: u64) -> Qos {
+    Qos { reliable: q.reliable, transient_local: q.transient_local, depth: q.depth, deadline_ns: q.deadline_ns, liveliness: kind, lease_ns, lifespan_ns: q.lifespan_ns }
+}
+
+/// The same policies with a LIFESPAN in nanoseconds; 0 is infinite.
+pub fn Qos.with_lifespan(q: Qos, lifespan_ns: u64) -> Qos {
+    Qos { reliable: q.reliable, transient_local: q.transient_local, depth: q.depth, deadline_ns: q.deadline_ns, liveliness: q.liveliness, lease_ns: q.lease_ns, lifespan_ns }
 }
 
 pub fn Qos.reliability_kind(q: Qos) -> i32 {
@@ -57,22 +144,66 @@ pub fn Qos.durability_kind(q: Qos) -> i32 {
     if q.transient_local { DURABILITY_TRANSIENT_LOCAL } else { DURABILITY_VOLATILE }
 }
 
-/// True when a writer offering `offered` may be matched with a reader requesting `requested`
-/// (DDS 1.4 § 2.2.3, "Offered vs. requested"): the offered reliability and durability must be
-/// at least the requested ones. A RELIABLE writer serves a BEST_EFFORT reader; a BEST_EFFORT
-/// writer does not serve a RELIABLE one. The error names the policy.
-pub fn Qos.compatible(offered: Qos, requested: Qos) -> Result<(), str> {
+/// A duration in words: whole seconds, whole milliseconds, or nanoseconds.
+pub fn duration_text(ns: u64) -> str {
+    if ns == 0 {
+        return "infinite"
+    }
+    if ns % 1000000000 == 0 {
+        return "${ns / 1000000000} s"
+    }
+    if ns % 1000000 == 0 {
+        return "${ns / 1000000} ms"
+    }
+    "$ns ns"
+}
+
+/// The policy a writer offering `offered` and a reader requesting `requested` cannot agree on,
+/// with the reason in words — or None when they can (DDS 1.4 § 2.2.3, "Offered vs. requested").
+/// The offered reliability and durability must be at least the requested ones: a RELIABLE writer
+/// serves a BEST_EFFORT reader, a BEST_EFFORT writer does not serve a RELIABLE one. The offered
+/// deadline must be no longer than the requested one (§ 2.2.3.7), the offered liveliness kind no
+/// weaker and the offered lease no longer than the requested ones (§ 2.2.3.11). The lifespan is
+/// the writer's alone.
+pub fn Qos.incompatibility(offered: Qos, requested: Qos) -> Option<(PolicyId, str)> {
     if requested.reliable && !offered.reliable {
-        return .Err("ReliabilityQosPolicy: the writer offers BEST_EFFORT and the reader requests RELIABLE")
+        return .Some((.RELIABILITY, "the writer offers BEST_EFFORT and the reader requests RELIABLE"))
     }
     if requested.transient_local && !offered.transient_local {
-        return .Err("DurabilityQosPolicy: the writer offers VOLATILE and the reader requests TRANSIENT_LOCAL")
+        return .Some((.DURABILITY, "the writer offers VOLATILE and the reader requests TRANSIENT_LOCAL"))
     }
-    .Ok(())
+    if requested.deadline_ns != 0 && (offered.deadline_ns == 0 || offered.deadline_ns > requested.deadline_ns) {
+        return .Some((.DEADLINE, "the writer offers ${duration_text(offered.deadline_ns)} and the reader requests ${duration_text(requested.deadline_ns)}"))
+    }
+    if LivelinessKind.wire(requested.liveliness) > LivelinessKind.wire(offered.liveliness) {
+        return .Some((.LIVELINESS, "the writer offers ${LivelinessKind.text(offered.liveliness)} and the reader requests ${LivelinessKind.text(requested.liveliness)}"))
+    }
+    if requested.lease_ns != 0 && (offered.lease_ns == 0 || offered.lease_ns > requested.lease_ns) {
+        return .Some((.LIVELINESS, "the writer offers a lease of ${duration_text(offered.lease_ns)} and the reader requests ${duration_text(requested.lease_ns)}"))
+    }
+    .None
+}
+
+/// The policy a writer offering `offered` and a reader requesting `requested` cannot agree on,
+/// or None: the same test as `Qos.incompatibility`, without the words.
+pub fn Qos.incompatible_policy(offered: Qos, requested: Qos) -> Option<PairRefusal> {
+    match Qos.incompatibility(offered, requested) {
+        .None => .None,
+        .Some((policy, why)) => .Some(.Policies { policy }),
+    }
+}
+
+/// True when a writer offering `offered` may be matched with a reader requesting `requested`;
+/// the error names the policy first.
+pub fn Qos.compatible(offered: Qos, requested: Qos) -> Result<(), str> {
+    match Qos.incompatibility(offered, requested) {
+        .None => .Ok(()),
+        .Some((policy, why)) => .Err("${PolicyId.text(policy)}: $why"),
+    }
 }
 
 pub fn Qos.text(q: Qos) -> str {
     let r = if q.reliable { "RELIABLE" } else { "BEST_EFFORT" }
     let d = if q.transient_local { "TRANSIENT_LOCAL" } else { "VOLATILE" }
-    "reliability $r durability $d history KEEP_LAST ${q.depth}"
+    "reliability $r durability $d history KEEP_LAST ${q.depth} deadline ${duration_text(q.deadline_ns)} liveliness ${LivelinessKind.text(q.liveliness)} lease ${duration_text(q.lease_ns)} lifespan ${duration_text(q.lifespan_ns)}"
 }

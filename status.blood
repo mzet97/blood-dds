@@ -1,0 +1,83 @@
+namespace blood_dds
+
+// The communication statuses an endpoint keeps (DDS 1.4 § 2.2.2.4 on status kinds, and the
+// status structures of the IDL): what each policy made of the endpoint since it was created,
+// counted in total and since the status was last read.
+
+/// A counted status with the instance it was about last: OfferedDeadlineMissedStatus,
+/// RequestedDeadlineMissedStatus, LivelinessLostStatus. `total_count_change` is the change since
+/// the status was last read — reading a status resets it.
+@derive(Copy, Eq, Show)
+pub struct StatusCount {
+    pub total_count: u64
+    pub total_count_change: u64
+    /// The instance the last change was about, for a type with a key; None otherwise.
+    pub last_instance_handle: Option<InstanceHandle>
+}
+
+/// LivelinessChangedStatus: how many matched writers are alive and how many are not, and the
+/// changes since the status was last read.
+@derive(Copy, Eq)
+pub struct LivelinessChanged {
+    pub alive_count: u32
+    pub not_alive_count: u32
+    pub alive_count_change: i32
+    pub not_alive_count_change: i32
+    /// The writer whose change of liveliness changed the status last; its GUID is all zero
+    /// until one does.
+    pub last_publication_handle: blood_rtps.Guid
+}
+
+/// OfferedIncompatibleQosStatus and RequestedIncompatibleQosStatus, to the extent of the
+/// policies this release speaks: how many endpoints of the topic were found with QoS that do
+/// not agree with the endpoint's, and which policy disagreed last (its QosPolicyId_t).
+@derive(Copy, Eq, Show)
+pub struct IncompatibleQos {
+    pub total_count: u64
+    pub total_count_change: u64
+    pub last_policy: Option<PolicyId>
+}
+
+/// Every status an endpoint keeps, as it stands. Too large to copy whole: read them one by one.
+@derive(Eq)
+pub struct Statuses {
+    /// A reader: an instance went a DEADLINE period without a sample (§ 2.2.3.7).
+    pub requested_deadline_missed: StatusCount
+    /// A writer: it went a DEADLINE period without writing an instance (§ 2.2.3.7).
+    pub offered_deadline_missed: StatusCount
+    /// A reader: a matched writer became alive or stopped being so (§ 2.2.3.11).
+    pub liveliness_changed: LivelinessChanged
+    /// A writer: it did not assert its LIVELINESS within its lease (§ 2.2.3.11).
+    pub liveliness_lost: StatusCount
+    /// An endpoint of the other kind was found with QoS that do not agree with this one's.
+    pub incompatible: IncompatibleQos
+}
+
+pub fn Statuses.new() -> Statuses {
+    Statuses {
+        requested_deadline_missed: StatusCount { total_count: 0, total_count_change: 0, last_instance_handle: .None },
+        offered_deadline_missed: StatusCount { total_count: 0, total_count_change: 0, last_instance_handle: .None },
+        liveliness_changed: LivelinessChanged { alive_count: 0, not_alive_count: 0, alive_count_change: 0, not_alive_count_change: 0, last_publication_handle: no_guid() },
+        liveliness_lost: StatusCount { total_count: 0, total_count_change: 0, last_instance_handle: .None },
+        incompatible: IncompatibleQos { total_count: 0, total_count_change: 0, last_policy: .None },
+    }
+}
+
+/// A GUID of zeros: no writer.
+pub fn no_guid() -> blood_rtps.Guid {
+    blood_rtps.Guid { prefix: blood_rtps.GuidPrefix.of([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), entity_id: blood_rtps.ENTITYID_UNKNOWN }
+}
+
+/// Counts a change of a status: the total grows, the change grows, and the instance is noted.
+fn StatusCount.bump(mut s: StatusCount, by: u64, handle: Option<InstanceHandle>) {
+    s.total_count += by
+    s.total_count_change += by
+    s.last_instance_handle = handle
+}
+
+/// The status as it stands, since last read; the change is reset.
+fn StatusCount.read(mut s: StatusCount) -> StatusCount {
+    let out = s
+    s.total_count_change = 0
+    out
+}

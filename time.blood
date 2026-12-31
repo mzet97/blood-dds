@@ -1,0 +1,39 @@
+namespace blood_dds
+
+// Durations and clocks (RTPS 2.5 § 9.3.1.4; DDS 1.4 § 2.2.3.16). A Duration_t on the wire is
+// seconds and a 32nd — a fraction in units of 2^-32 — and the infinite duration is its own
+// value. The participant's clock is monotonic nanoseconds (`now_ns`); the Unix time a source
+// timestamp names stands at an offset from it that the adapter measures once when the
+// participant opens.
+
+/// DDS_DURATION_INFINITE on the wire: the largest seconds and the largest fraction.
+pub const DURATION_INFINITE_SECONDS: i32 = 0x7fffffff
+pub const DURATION_INFINITE_FRACTION: u32 = 0xffffffff
+
+/// The nanoseconds of a Duration_t; 0 for an infinite one, or a negative one, which is no
+/// duration at all.
+pub fn duration_ns(seconds: i32, fraction: u32) -> u64 {
+    if seconds < 0 || seconds >= DURATION_INFINITE_SECONDS {
+        return 0
+    }
+    seconds.to_u64() * 1000000000 + fraction.to_u64() * 1000000000 / 4294967296
+}
+
+/// The Duration_t of `ns` nanoseconds; the infinite value for 0.
+pub fn duration_of_ns(ns: u64) -> blood_rtps.Time {
+    if ns == 0 {
+        return blood_rtps.Time { seconds: DURATION_INFINITE_SECONDS, fraction: DURATION_INFINITE_FRACTION }
+    }
+    blood_rtps.Time.from_unix_nanos(ns.to_i64())
+}
+
+/// The participant's clock at Unix time `unix_ns`.
+pub fn mono_of_unix(p: Participant, unix_ns: i64) -> u64 {
+    let t = unix_ns - p.config.wall_offset_ns
+    if t < 0 { 0 } else { t.to_u64() }
+}
+
+/// The Unix time of the participant's clock `now_ns`: what a source timestamp says.
+pub fn unix_of_mono(p: Participant, now_ns: u64) -> i64 {
+    now_ns.to_i64() + p.config.wall_offset_ns
+}

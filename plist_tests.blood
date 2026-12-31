@@ -47,7 +47,7 @@ test "a RELIABLE writer serves a BEST_EFFORT reader; a BEST_EFFORT writer does n
     // the DDS API values; CycloneDDS reads `kind - 1`).
     assert blood_dds.Qos.reliability_kind(rel) == 2 && blood_dds.Qos.reliability_kind(be) == 1
     assert blood_dds.Qos.durability_kind(tl) == 1 && blood_dds.Qos.durability_kind(rel) == 0
-    assert blood_dds.Qos.text(tl) == "reliability RELIABLE durability TRANSIENT_LOCAL history KEEP_LAST 1"
+    assert blood_dds.Qos.text(tl) == "reliability RELIABLE durability TRANSIENT_LOCAL history KEEP_LAST 1 deadline infinite liveliness AUTOMATIC lease infinite lifespan infinite"
 }
 
 test "every kind of parameter value round trips through a CDR_LE payload" {

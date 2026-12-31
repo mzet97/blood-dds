@@ -26,7 +26,7 @@ fn ty_codec() -> blood_dds.KeyCodec {
 
 /// RELIABLE, VOLATILE, depth 2.
 fn deep2() -> blood_dds.Qos {
-    blood_dds.Qos { reliable: true, transient_local: false, depth: 2 }
+    blood_dds.Qos { reliable: true, transient_local: false, depth: 2, deadline_ns: 0, liveliness: .AUTOMATIC, lease_ns: 0, lifespan_ns: 0 }
 }
 
 /// The key holder of instance `n`.
@@ -52,8 +52,8 @@ fn hash_is(h: Option<[u8; 16]>, n: u8) -> bool {
 /// send its announcement. Nothing is sent yet.
 fn keyed_lab(qos: blood_dds.Qos) -> Lab {
     let net = blood_udp.Network.new(start_ns())
-    let a = ok_p(move blood_dds.Participant.new(host(1, 0)))
-    let b = ok_p(move blood_dds.Participant.new(host(2, 1)))
+    let a = ok_p(move blood_dds.Participant.new(move host(1, 0)))
+    let b = ok_p(move blood_dds.Participant.new(move host(2, 1)))
     let _ea = net.open()
     let _eb = net.open()
     a.peers = [b.metatraffic]

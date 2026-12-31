@@ -117,6 +117,13 @@ fn add_endpoint(mut p: Participant, k: EndpointKind, move topic: str, move type_
         key,
         instances: Vec.new<Instance>(),
         registered: Vec.new<RegisteredInstance>(),
+        statuses: Statuses.new(),
+        refused: Vec.new<blood_rtps.Guid>(),
+        alive: true,
+        lease_until_ns: 0,
+        last_assert_ns: 0,
+        deadline_at_ns: 0,
+        last_write_ns: 0,
     })
     let i = p.endpoints.len() - 1
     let pendings: Vec<Pending> = Vec.new<Pending>()
@@ -172,28 +179,53 @@ fn match_local(mut p: Participant, i: u64) -> Vec<Pending> {
     out
 }
 
-/// True when a local and a remote endpoint belong together: opposite kinds, same topic and
-/// type, not matched yet, with compatible QoS — offered by the writer, requested by the reader.
-fn pair_matches(p: Participant, i: u64, j: u64) -> bool {
+/// Why a local and a remote endpoint do not belong together: the same kind, another topic or
+/// type, keyed against keyless, matched already — or QoS that do not agree, offered by the
+/// writer against requested by the reader (DDS 1.4 § 2.2.3, "Offered vs. requested").
+@derive(Copy, Eq)
+enum PairRefusal {
+    SameKind
+    AnotherTopic
+    KeyedAgainstKeyless
+    MatchedAlready
+    Policies { policy: PolicyId }
+}
+
+fn pair_refusal(p: Participant, i: u64, j: u64) -> Option<PairRefusal> {
     if p.endpoints[i].is_writer == p.remote_endpoints[j].data.is_writer {
-        return false
+        return .Some(.SameKind)
     }
     if p.endpoints[i].topic != p.remote_endpoints[j].data.topic || p.endpoints[i].type_name != p.remote_endpoints[j].data.type_name {
-        return false
+        return .Some(.AnotherTopic)
     }
     // A keyed endpoint matches a keyed one, a keyless one a keyless one (the EntityId kinds of
     // Table 9.1; CycloneDDS enforces the same).
     if p.endpoints[i].guid.entity_id.is_keyed() != p.remote_endpoints[j].data.guid.entity_id.is_keyed() {
-        return false
+        return .Some(.KeyedAgainstKeyless)
     }
     if p.endpoints[i].matches.contains(p.remote_endpoints[j].data.guid) {
-        return false
+        return .Some(.MatchedAlready)
     }
-    if p.endpoints[i].is_writer {
-        Qos.compatible(p.endpoints[i].qos, p.remote_endpoints[j].data.qos).is_ok()
-    } else {
-        Qos.compatible(p.remote_endpoints[j].data.qos, p.endpoints[i].qos).is_ok()
+    let offered = if p.endpoints[i].is_writer { p.endpoints[i].qos } else { p.remote_endpoints[j].data.qos }
+    let requested = if p.endpoints[i].is_writer { p.remote_endpoints[j].data.qos } else { p.endpoints[i].qos }
+    Qos.incompatible_policy(offered, requested)
+}
+
+fn pair_matches(p: Participant, i: u64, j: u64) -> bool {
+    pair_refusal(p, i, j) is .None
+}
+
+/// Tells the local endpoint `i` that the remote `j` was found with a QoS its own does not agree
+/// with: the INCOMPATIBLE_QOS status counts it once per remote endpoint, and names the policy.
+fn note_incompatible(mut p: Participant, i: u64, j: u64, policy: PolicyId) {
+    let remote = p.remote_endpoints[j].data.guid
+    if p.endpoints[i].refused.contains(remote) {
+        return
     }
+    p.endpoints[i].refused.push(remote)
+    p.endpoints[i].statuses.incompatible.total_count += 1
+    p.endpoints[i].statuses.incompatible.total_count_change += 1
+    p.endpoints[i].statuses.incompatible.last_policy = .Some(policy)
 }
 
 /// Matches local endpoint `i` with remote endpoint `j` if they belong together. A remote
@@ -205,7 +237,14 @@ fn pair_matches(p: Participant, i: u64, j: u64) -> bool {
 /// HEARTBEAT it sees, drops everything below the last number as not for a late reader).
 fn match_pair(mut p: Participant, i: u64, j: u64) -> Vec<Pending> {
     let out: Vec<Pending> = Vec.new<Pending>()
-    if !pair_matches(p, i, j) {
+    // A QoS that does not agree is the one refusal that is a status; it is told once.
+    let refusal = pair_refusal(p, i, j)
+    if refusal is .Some(_) {
+        let why = refusal.unwrap_or(.SameKind)
+        match why {
+            .Policies { policy } => note_incompatible(mut p, i, j, policy),
+            _ => (),
+        }
         return out
     }
     let remote = p.remote_endpoints[j].data.guid
@@ -214,7 +253,22 @@ fn match_pair(mut p: Participant, i: u64, j: u64) -> Vec<Pending> {
         let reliable = p.endpoints[i].qos.reliable && p.remote_endpoints[j].data.qos.reliable
         let state = blood_rtps.ReliableReader.new(p.endpoints[i].guid, remote)
         state.set_response_delay(p.config.response_delay_ns)
-        p.endpoints[i].readers.push(ReaderState { writer: remote, reliable, state })
+        // The writer's liveliness as it announced it (§ 2.2.3.11): its lease runs from the match,
+        // and a newly matched writer counts as alive.
+        let lease_ns = p.remote_endpoints[j].data.qos.lease_ns
+        p.endpoints[i].readers.push(ReaderState {
+            writer: remote,
+            reliable,
+            state,
+            liveliness: p.remote_endpoints[j].data.qos.liveliness,
+            lease_ns,
+            lease_until_ns: if lease_ns == 0 { 0 } else { p.now_ns + lease_ns },
+            alive: true,
+            deadline_at_ns: 0,
+        })
+        p.endpoints[i].statuses.liveliness_changed.alive_count += 1
+        p.endpoints[i].statuses.liveliness_changed.alive_count_change += 1
+        p.endpoints[i].statuses.liveliness_changed.last_publication_handle = remote
         return out
     }
     let from = p.endpoints[i].writer.last_sn + 1

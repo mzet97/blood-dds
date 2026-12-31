@@ -57,7 +57,7 @@ impl TypeSupport for Broken {
 
 /// RELIABLE, VOLATILE, KEEP_LAST 8, for the typed exchange.
 fn typed_qos() -> Qos {
-    Qos { reliable: true, transient_local: false, depth: 8 }
+    Qos { reliable: true, transient_local: false, depth: 8, deadline_ns: 0, liveliness: .AUTOMATIC, lease_ns: 0, lifespan_ns: 0 }
 }
 
 fn echo(n: i32) -> Echo {

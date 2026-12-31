@@ -16,11 +16,9 @@ fn host(last: u8, index: u32) -> blood_dds.Config {
         heartbeat_every_ns: 1000000000,
         response_delay_ns: blood_rtps.HEARTBEAT_RESPONSE_DELAY_NS,
         now_ns: start_ns(),
+        // A simulated host's clock reads Unix time as it is.
+        wall_offset_ns: 0,
     }
-}
-
-fn no_guid() -> blood_rtps.Guid {
-    blood_rtps.Guid { prefix: blood_rtps.GuidPrefix.of([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), entity_id: blood_rtps.ENTITYID_UNKNOWN }
 }
 
 /// A Result with a text error cannot be raised in a test; these fail with the message instead.
@@ -29,7 +27,7 @@ fn ok_p(move r: Result<blood_dds.Participant, str>) -> blood_dds.Participant {
         .Ok(p) => p,
         .Err(m) => {
             assert m == ""
-            blood_dds.Participant.new(host(9, 0)).unwrap_or(blood_dds.Participant {
+            blood_dds.Participant.new(move host(9, 0)).unwrap_or(blood_dds.Participant {
                 config: host(9, 0),
                 metatraffic: blood_rtps.Locator.invalid(),
                 default_unicast: blood_rtps.Locator.invalid(),
@@ -58,7 +56,7 @@ fn ok_pair(move r: Result<(blood_rtps.Guid, Vec<blood_dds.Datagram>), str>) -> (
         .Ok(x) => x,
         .Err(m) => {
             assert m == ""
-            (no_guid(), [])
+            (blood_dds.no_guid(), [])
         },
     }
 }
@@ -115,8 +113,8 @@ fn pair_lab(qos: blood_dds.Qos) -> Lab {
 /// The same with the writer's and the reader's QoS set apart.
 fn pair_lab2(writer_qos: blood_dds.Qos, reader_qos: blood_dds.Qos) -> Lab {
     let net = blood_udp.Network.new(start_ns())
-    let a = ok_p(move blood_dds.Participant.new(host(1, 0)))
-    let b = ok_p(move blood_dds.Participant.new(host(2, 1)))
+    let a = ok_p(move blood_dds.Participant.new(move host(1, 0)))
+    let b = ok_p(move blood_dds.Participant.new(move host(2, 1)))
     let _ea = net.open()
     let _eb = net.open()
     a.peers = [b.metatraffic]

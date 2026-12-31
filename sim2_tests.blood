@@ -86,7 +86,7 @@ test "a peer that restarts under a new GUID is discovered and matched afresh" {
     pump_host(mut l, 1)
     assert l.a.remotes.len() == 0
     // A new host, same role, another GUID prefix: host 3 announces itself to A.
-    let c = ok_p(move blood_dds.Participant.new(host(3, 2)))
+    let c = ok_p(move blood_dds.Participant.new(move host(3, 2)))
     let _ec = l.net.open()
     c.peers = [l.a.metatraffic]
     let cr = c.add_reader("T", "Ty", blood_dds.Qos.reliable())
@@ -170,7 +170,7 @@ test "one writer, two readers, three sequences: each reader gets every sample on
     let deep = blood_dds.Qos.with_depth(blood_dds.Qos.reliable(), 8).unwrap_or(blood_dds.Qos.reliable())
     let l = discovered(deep)
     // A second reader on a third host.
-    let c = ok_p(move blood_dds.Participant.new(host(3, 2)))
+    let c = ok_p(move blood_dds.Participant.new(move host(3, 2)))
     let _ec = l.net.open()
     c.peers = [l.a.metatraffic]
     let cr = c.add_reader("T", "Ty", deep)

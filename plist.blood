@@ -173,6 +173,15 @@ pub fn parameter_locators(params: Vec<blood_rtps.Parameter>, id: u16) -> Vec<blo
     out
 }
 
+/// The Duration_t at `at` of a parameter value, in nanoseconds; 0 when the value ends before
+/// it, and for an infinite one.
+pub fn duration_at(b: Vec<u8>, at: u64) -> u64 {
+    match u32_at(b, at) {
+        .Some(s) => duration_ns(s.to_i32(), u32_at(b, at + 4) ?? 0),
+        .None => 0,
+    }
+}
+
 /// A duration as (seconds, fraction).
 pub fn parameter_duration(params: Vec<blood_rtps.Parameter>, id: u16) -> Option<(i32, u32)> {
     match parameter_bytes(params, id) {

@@ -50,6 +50,18 @@ pub struct ReaderState {
     /// delivery above a gap and repair.
     pub reliable: bool
     pub state: blood_rtps.ReliableReader
+    /// The LIVELINESS the writer announced: its kind and lease (§ 2.2.3.11). A lease of 0 is
+    /// infinite: nothing to keep track of.
+    pub liveliness: LivelinessKind
+    pub lease_ns: u64
+    /// When the lease ends, on the participant's clock; 0 while the writer is not alive or has
+    /// no lease.
+    pub lease_until_ns: u64
+    /// True while the writer asserted its liveliness within its lease, or needs not to.
+    pub alive: bool
+    /// The DEADLINE the reader expects of this writer when the type has no key — each sample
+    /// its own instance: when the next sample is due; 0 until the first one (§ 2.2.3.7).
+    pub deadline_at_ns: u64
 }
 
 /// A local user endpoint.
@@ -78,6 +90,25 @@ pub struct LocalEndpoint {
     pub instances: Vec<Instance>
     /// A writer's registered instances (§ 2.2.2.4.2.5): what an unregister or a dispose sends.
     pub registered: Vec<RegisteredInstance>
+    /// What the policies made of the endpoint so far.
+    pub statuses: Statuses
+    /// The remote endpoints whose QoS did not agree with this endpoint's: told once each.
+    pub refused: Vec<blood_rtps.Guid>
+    /// A writer's own liveliness (§ 2.2.3.11): false once it let its lease pass without
+    /// asserting itself, true again at the next write or assert. A writer with an infinite lease
+    /// or the AUTOMATIC kind is always alive.
+    pub alive: bool
+    /// When a writer's lease ends unless it asserts itself; 0 when it has none to keep.
+    pub lease_until_ns: u64
+    /// When this writer last did something that asserts liveliness — a write, a dispose, an
+    /// unregister, an assert; and for MANUAL_BY_PARTICIPANT, when any writer of the participant
+    /// did (§ 8.7.2.2.3).
+    pub last_assert_ns: u64
+    /// The DEADLINE the writer owes when the type has no key: when the next write is due; 0
+    /// until the first one (§ 2.2.3.7).
+    pub deadline_at_ns: u64
+    /// When the last sample was written, on the participant's clock.
+    pub last_write_ns: u64
 }
 
 /// A participant heard of through SPDP, and when its lease ends.
@@ -112,7 +143,6 @@ pub struct ParticipantStats {
 }
 
 /// How the participant is set up.
-@derive(Copy)
 pub struct Config {
     pub prefix: blood_rtps.GuidPrefix
     pub domain: u32
@@ -129,6 +159,10 @@ pub struct Config {
     /// before answering a HEARTBEAT.
     pub response_delay_ns: u64
     pub now_ns: u64
+    /// The Unix time, in nanoseconds, of the participant's clock at zero: a source timestamp
+    /// says `now_ns + wall_offset_ns` (§ 2.2.3.16). The adapter measures it when the participant
+    /// opens; a simulated participant may choose any.
+    pub wall_offset_ns: i64
 }
 
 pub fn Participant.guid(p: Participant) -> blood_rtps.Guid {
@@ -192,7 +226,7 @@ pub struct Participant {
 
 /// Opens a participant: the unicast ports of its domain and index, empty histories of
 /// announcements, and the first announcement due now.
-pub fn Participant.new(config: Config) -> Result<Participant, str> {
+pub fn Participant.new(move config: Config) -> Result<Participant, str> {
     let mapping = blood_rtps.DEFAULT_PORT_MAPPING
     let meta_port = try { blood_rtps.PortMapping.spdp_unicast_port(mapping, config.domain, config.participant_index)? }
     let user_port = try { blood_rtps.PortMapping.user_unicast_port(mapping, config.domain, config.participant_index)? }

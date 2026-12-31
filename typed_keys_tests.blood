@@ -56,7 +56,7 @@ impl TypeSupport for Reading {
 
 /// RELIABLE, VOLATILE, KEEP_LAST 2 per instance.
 fn keyed_qos() -> Qos {
-    Qos { reliable: true, transient_local: false, depth: 2 }
+    Qos { reliable: true, transient_local: false, depth: 2, deadline_ns: 0, liveliness: .AUTOMATIC, lease_ns: 0, lifespan_ns: 0 }
 }
 
 fn reading(sensor: i32, centi_celsius: i32) -> Reading {

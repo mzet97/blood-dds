@@ -84,6 +84,9 @@ pub struct Instance {
     pub disposed_generation_count: u64
     /// How many times the instance became ALIVE again after losing every writer.
     pub no_writers_generation_count: u64
+    /// When the reader's DEADLINE expects the next sample of the instance (§ 2.2.3.7): from
+    /// its last sample; 0 while the instance is not alive, or until its first sample.
+    pub deadline_at_ns: u64
     /// False while the instance is NEW to this reader: until a read or a take returns a sample
     /// of its current generation (§ 2.2.2.5.1.8).
     pub seen: bool
@@ -251,7 +254,7 @@ fn accept_sample(mut p: Participant, i: u64, writer: blood_rtps.Guid, sn: u64, m
                     p.last_refusal = "${p.endpoints[i].topic}: sample $sn of a ${MAX_READER_INSTANCES + 1}th instance is refused"
                     return
                 }
-                p.endpoints[i].instances.push(Instance { key_hash: h, writers: Vec.new<blood_rtps.Guid>(), disposed: false, written: false, disposed_generation_count: 0, no_writers_generation_count: 0, seen: false })
+                p.endpoints[i].instances.push(Instance { key_hash: h, writers: Vec.new<blood_rtps.Guid>(), disposed: false, written: false, disposed_generation_count: 0, no_writers_generation_count: 0, deadline_at_ns: 0, seen: false })
                 p.endpoints[i].instances.len() - 1
             }
             apply_change(mut p, i, k, writer, kind)
@@ -385,6 +388,9 @@ pub struct RegisteredInstance {
     pub key: Vec<u8>
     /// False after a dispose or an unregister, until the next write or registration.
     pub alive: bool
+    /// When the writer's DEADLINE owes the next write of the instance (§ 2.2.3.7): from its
+    /// registration or last write; 0 while the instance is not alive.
+    pub deadline_at_ns: u64
 }
 
 /// The index of the registered instance of `key_hash` in writer `i`, or the length of the table.
@@ -408,7 +414,7 @@ fn register(mut p: Participant, i: u64, key_hash: [u8; 16], move key: Vec<u8>) {
         p.endpoints[i].registered[k].alive = true
         return
     }
-    p.endpoints[i].registered.push(RegisteredInstance { key_hash, key, alive: true })
+    p.endpoints[i].registered.push(RegisteredInstance { key_hash, key, alive: true, deadline_at_ns: 0 })
 }
 
 /// A writer of a key holder (§ 9.6.4.8, step 4): big-endian CDR with no encapsulation header,

@@ -64,6 +64,9 @@ fn fresh_prefix(now_ns: u64, index: u32, octets: [u8; 4]) -> blood_rtps.GuidPref
 /// them.
 pub fn DomainParticipant.open(opts: Options, move peers: Vec<blood_rtps.Locator>) -> Result<DomainParticipant, str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
     let now = std.sys.Clock.now()
+    // Where the Unix time stands on the participant's clock: a source timestamp says it
+    // (§ 2.2.3.16). Read once, right after the monotonic reading it is measured from.
+    let wall_offset_ns = std.time.wall_ns() - now.to_i64()
     let octets = opts.address.octets()
     let mapping = blood_rtps.DEFAULT_PORT_MAPPING
     let attempt = 0
@@ -82,7 +85,7 @@ pub fn DomainParticipant.open(opts: Options, move peers: Vec<blood_rtps.Locator>
             .Ok(m) => {
                 let bound_user: Result<std.os.Fd, std.sys.IoError> = try std.sys.bind_udp(std.sys.SocketAddr.v4(opts.address, user_port))
                 match bound_user {
-                    .Ok(u) => return settle(opts, index, octets, now, move m, move u, move peers),
+                    .Ok(u) => return settle(opts, index, octets, now, wall_offset_ns, move m, move u, move peers),
                     .Err(e) => std.sys.Net.close_quiet(move m),
                 }
             },
@@ -96,7 +99,7 @@ pub fn DomainParticipant.open(opts: Options, move peers: Vec<blood_rtps.Locator>
 /// With both sockets bound: the core with its first announcement due now, a Poll watching both
 /// sockets, and the participant. The sockets come in owned: a socket is closed if the rest
 /// cannot be set up, and both end in the participant.
-fn settle(opts: Options, index: u32, octets: [u8; 4], now: u64, move m: std.os.Fd, move u: std.os.Fd, move peers: Vec<blood_rtps.Locator>) -> Result<DomainParticipant, str> needs { std.sys.Net, std.sys.Poll } {
+fn settle(opts: Options, index: u32, octets: [u8; 4], now: u64, wall_offset_ns: i64, move m: std.os.Fd, move u: std.os.Fd, move peers: Vec<blood_rtps.Locator>) -> Result<DomainParticipant, str> needs { std.sys.Net, std.sys.Poll } {
     let cfg = Config {
         prefix: fresh_prefix(now, index, octets),
         domain: opts.domain,
@@ -107,6 +110,7 @@ fn settle(opts: Options, index: u32, octets: [u8; 4], now: u64, move m: std.os.F
         heartbeat_every_ns: opts.heartbeat_every_ns,
         response_delay_ns: opts.response_delay_ns,
         now_ns: now,
+        wall_offset_ns,
     }
     let nonblocking: Result<(), std.sys.IoError> = try { std.sys.Net.set_nonblocking(m, true)? }
     match nonblocking {
@@ -155,7 +159,7 @@ fn settle(opts: Options, index: u32, octets: [u8; 4], now: u64, move m: std.os.F
             return .Err("cannot watch the user socket: $e")
         },
     }
-    let core = match Participant.new(cfg) {
+    let core = match Participant.new(move cfg) {
         .Ok(c) => c,
         .Err(msg) => {
             blood_udp.Reactor.close(mut reactor)

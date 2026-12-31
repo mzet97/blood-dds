@@ -59,8 +59,9 @@ pub fn spdp_payload(participant: blood_rtps.Guid, metatraffic: blood_rtps.Locato
     cdr_le_parameters(params)
 }
 
-/// An endpoint's announcement: GUID, topic, type, the three QoS policies this milestone
-/// speaks, and the locator the endpoint receives on.
+/// An endpoint's announcement: GUID, topic, type, the QoS policies this release speaks —
+/// reliability, durability, history, liveliness with its kind and lease, and deadline and
+/// lifespan when they are finite (§ 9.6.4) — and the locator the endpoint receives on.
 pub fn endpoint_payload(guid: blood_rtps.Guid, topic: str, type_name: str, qos: Qos, unicast: blood_rtps.Locator) -> Result<Vec<u8>, blood_rtps.Error> {
     let params: Vec<blood_rtps.Parameter> = [
         p_guid(blood_rtps.PID_ENDPOINT_GUID, guid),
@@ -69,8 +70,17 @@ pub fn endpoint_payload(guid: blood_rtps.Guid, topic: str, type_name: str, qos: 
         p_policy(blood_rtps.PID_RELIABILITY, Qos.reliability_kind(qos), 0, 100000000),
         p_policy(blood_rtps.PID_DURABILITY, Qos.durability_kind(qos), 0, 0),
         p_history(qos.depth),
-        p_locator(blood_rtps.PID_UNICAST_LOCATOR, unicast),
+        p_liveliness(qos.liveliness, qos.lease_ns),
     ]
+    if qos.deadline_ns != 0 {
+        let d = duration_of_ns(qos.deadline_ns)
+        params.push(p_duration(blood_rtps.PID_DEADLINE, d.seconds, d.fraction))
+    }
+    if qos.lifespan_ns != 0 {
+        let d = duration_of_ns(qos.lifespan_ns)
+        params.push(p_duration(blood_rtps.PID_LIFESPAN, d.seconds, d.fraction))
+    }
+    params.push(p_locator(blood_rtps.PID_UNICAST_LOCATOR, unicast))
     cdr_le_parameters(params)
 }
 
@@ -79,6 +89,16 @@ fn p_history(depth: u32) -> blood_rtps.Parameter {
     let v = u32_bytes(HISTORY_KEEP_LAST.to_u32())
     v.push_u32_le(depth)
     p_bytes(blood_rtps.PID_HISTORY, move v)
+}
+
+/// LivelinessQosPolicy: the kind, then the lease duration. An infinite lease travels as
+/// DDS_DURATION_INFINITE, as CycloneDDS writes it.
+fn p_liveliness(kind: LivelinessKind, lease_ns: u64) -> blood_rtps.Parameter {
+    let v = u32_bytes(LivelinessKind.wire(kind).to_u32())
+    let d = duration_of_ns(lease_ns)
+    v.push_u32_le(d.seconds.to_u32())
+    v.push_u32_le(d.fraction)
+    p_bytes(blood_rtps.PID_LIVELINESS, move v)
 }
 
 /// The default lease when an announcement does not state one.
@@ -158,6 +178,33 @@ pub fn parse_endpoint(payload: [u8], mut stats: blood_rtps.ParseStats) -> Result
     }
     let durability = parameter_bytes(params, blood_rtps.PID_DURABILITY) ?? []
     let history = parameter_bytes(params, blood_rtps.PID_HISTORY) ?? []
+    // The timed policies: absent, they are the defaults — infinite, automatic.
+    let liveliness = parameter_bytes(params, blood_rtps.PID_LIVELINESS)
+    let kind = match liveliness {
+        .None => 0,
+        .Some(b) => {
+            if b.len() < 4 {
+                return .Err("PID_LIVELINESS: shorter than a kind")
+            }
+            b[0].to_i32() | (b[1].to_i32() << 8) | (b[2].to_i32() << 16) | (b[3].to_i32() << 24)
+        },
+    }
+    let liveliness_kind = match LivelinessKind.of(kind) {
+        .Some(k) => k,
+        .None => return .Err("PID_LIVELINESS: unknown kind $kind"),
+    }
+    let lease_ns = match liveliness {
+        .Some(b) => duration_at(b, 4),
+        .None => 0,
+    }
+    let deadline_ns = match parameter_bytes(params, blood_rtps.PID_DEADLINE) {
+        .Some(b) => duration_at(b, 0),
+        .None => 0,
+    }
+    let lifespan_ns = match parameter_bytes(params, blood_rtps.PID_LIFESPAN) {
+        .Some(b) => duration_at(b, 0),
+        .None => 0,
+    }
     let qos = Qos {
         reliable,
         transient_local: durability.len() >= 4 && durability[0].to_i32() == DURABILITY_TRANSIENT_LOCAL,
@@ -167,6 +214,10 @@ pub fn parse_endpoint(payload: [u8], mut stats: blood_rtps.ParseStats) -> Result
         } else {
             1
         },
+        deadline_ns,
+        liveliness: liveliness_kind,
+        lease_ns,
+        lifespan_ns,
     }
     .Ok(EndpointData {
         guid,
