@@ -101,7 +101,8 @@ pub struct LocalEndpoint {
     /// asserting itself, true again at the next write or assert. A writer with an infinite lease
     /// or the AUTOMATIC kind is always alive.
     pub alive: bool
-    /// When a writer's lease ends unless it asserts itself; 0 when it has none to keep.
+    /// When a writer's lease ends unless it asserts itself — from its creation, and from each
+    /// write or assert; 0 when it has none to keep.
     pub lease_until_ns: u64
     /// When this writer last did something that asserts liveliness — a write, a dispose, an
     /// unregister, an assert; and for MANUAL_BY_PARTICIPANT, when any writer of the participant
@@ -134,8 +135,8 @@ pub struct SedpReader {
     pub state: blood_rtps.ReliableReader
 }
 
-/// What the participant counted.
-@derive(Copy, Eq, Show)
+/// What the participant counted: a snapshot, copied where it is kept.
+@derive(Eq, Show)
 pub struct ParticipantStats {
     pub spdp_sent: u64
     pub spdp_received: u64
@@ -145,6 +146,9 @@ pub struct ParticipantStats {
     pub expired: u64
     /// Samples a reader dropped because their lifespan had passed (§ 2.2.3.16).
     pub samples_expired: u64
+    /// ParticipantMessageData written and received: the Writer Liveliness Protocol (§ 8.4.13).
+    pub pmd_sent: u64
+    pub pmd_received: u64
 }
 
 /// How the participant is set up.
@@ -227,6 +231,14 @@ pub struct Participant {
     pub last_sedp: str
     /// The last HEARTBEAT or GAP a user writer sent, for the trace.
     pub last_heartbeat: str
+    /// The Writer Liveliness Protocol (§ 8.4.13): the sequence number of the last
+    /// ParticipantMessageData of the BuiltinParticipantMessageWriter, when the automatic kind is
+    /// next due, whether a write or an assert on a MANUAL_BY_PARTICIPANT writer calls for the
+    /// manual kind, and when that kind last went.
+    pub pmd_sn: u64
+    pub next_pmd_auto_ns: u64
+    pub pmd_manual_pending: bool
+    pub last_pmd_manual_ns: u64
 }
 
 /// Opens a participant: the unicast ports of its domain and index, empty histories of
@@ -260,10 +272,14 @@ pub fn Participant.new(move config: Config) -> Result<Participant, str> {
         remote_endpoints: Vec.new<RemoteEndpoint>(),
         sedp_writers: [blood_rtps.ReliableWriter.new(pub_writer, SEDP_HISTORY), blood_rtps.ReliableWriter.new(sub_writer, SEDP_HISTORY)],
         sedp_readers: Vec.new<SedpReader>(),
-        stats: ParticipantStats { spdp_sent: 0, spdp_received: 0, sedp_sent: 0, sedp_received: 0, samples_received: 0, expired: 0, samples_expired: 0 },
+        stats: ParticipantStats { spdp_sent: 0, spdp_received: 0, sedp_sent: 0, sedp_received: 0, samples_received: 0, expired: 0, samples_expired: 0, pmd_sent: 0, pmd_received: 0 },
         last_refusal: "",
         last_sedp: "",
         last_heartbeat: "",
+        pmd_sn: 0,
+        next_pmd_auto_ns: 0,
+        pmd_manual_pending: false,
+        last_pmd_manual_ns: 0,
         config,
     })
 }

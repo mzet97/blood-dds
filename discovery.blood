@@ -6,9 +6,10 @@ namespace blood_dds
 // GUID, topic, type and QoS. The built-in topic types are nominal — nothing of them is
 // serialized as fields.
 
-/// The built-in endpoints a participant that speaks SPDP and SEDP has: participant,
-/// publications and subscriptions, announcer and detector each (§ 9.3.5.1, bit positions 0–5).
-pub const BUILTIN_ENDPOINTS_SEDP: u32 = 0x3f
+/// The built-in endpoints a participant that speaks SPDP, SEDP and the Writer Liveliness
+/// Protocol has: participant, publications and subscriptions, participant messages — announcer
+/// and detector each (§ 9.3.5.1, bit positions 0–5, 10 and 11).
+pub const BUILTIN_ENDPOINTS_SEDP: u32 = 0xc3f
 
 /// What an SPDP announcement says about a participant.
 pub struct ParticipantData {

@@ -123,6 +123,7 @@ fn user_data(mut p: Participant, mut out: Vec<Pending>, writer: blood_rtps.Guid,
 /// is queued as it comes, and an older number is dropped as a duplicate. `key_hash` is the
 /// PID_KEY_HASH the DATA carried and `key_only` its K flag.
 fn receive_user_sample(mut p: Participant, mut out: Vec<Pending>, i: u64, k: u64, writer: blood_rtps.Guid, sn: u64, kind: u8, key_hash: Option<[u8; 16]>, key_only: bool, payload: [u8], meta: Vec<blood_rtps.Locator>, ts: Option<blood_rtps.Time>) {
+    renew_reader(mut p, i, k)
     if p.endpoints[i].readers[k].reliable {
         let actions = p.endpoints[i].readers[k].state.on_keyed_change_at(sn, payload.to_vec(), kind, key_hash, ts)
         queue_to_each(mut out, actions, meta, p.endpoints[i].writer)
@@ -151,6 +152,7 @@ fn deliver_ready(mut p: Participant, i: u64, k: u64, writer: blood_rtps.Guid) {
 /// or HEARTBEAT_FRAG (§ 8.4.14.1); under BEST_EFFORT nothing is asked for, and a sample that
 /// completes above a gap is delivered as it is.
 fn receive_user_fragment(mut p: Participant, mut out: Vec<Pending>, i: u64, k: u64, writer: blood_rtps.Guid, sn: u64, first: u32, n: u16, fragment_size: u16, sample_size: u32, kind: u8, key_hash: Option<[u8; 16]>, payload: [u8], meta: Vec<blood_rtps.Locator>, ts: Option<blood_rtps.Time>) {
+    renew_reader(mut p, i, k)
     let actions = p.endpoints[i].readers[k].state.on_keyed_frag_at(sn, first, n, fragment_size, sample_size, kind, key_hash, payload, p.now_ns, ts)
     if p.endpoints[i].readers[k].reliable {
         queue_to_each(mut out, actions, meta, p.endpoints[i].writer)

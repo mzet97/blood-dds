@@ -245,7 +245,7 @@ pub fn tracing() -> bool needs { std.sys.Env } {
 /// One line of the participant's counters; `matched` is the count of the endpoint in play. The
 /// known participants are named by their GUID prefixes, so a restart shows as a new one.
 pub fn counters(p: blood_dds.DomainParticipant, matched: u64) -> str {
-    let s = p.core.stats
+    let s = p.core.stats.clone()
     let known: Vec<str> = []
     for r in p.core.remotes {
         let g = r.data.guid

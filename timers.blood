@@ -17,7 +17,9 @@ pub fn Participant.on_timer(mut p: Participant, now_ns: u64) -> Vec<Datagram> {
     expire_reassembly(mut p)
     expire_samples(mut p)
     check_deadlines(mut p)
+    check_liveliness(mut p)
     let out: Vec<Datagram> = Vec.new<Datagram>()
+    send_pmd(mut p, mut out)
     out.append_move(emit(p, replies(mut p, now_ns)))
     if now_ns >= p.next_announce_ns {
         p.next_announce_ns = now_ns + p.config.announce_every_ns
@@ -40,9 +42,46 @@ pub fn Participant.on_timer(mut p: Participant, now_ns: u64) -> Vec<Datagram> {
     out
 }
 
+/// When the next timer of the participant is due — the announcement, the HEARTBEATs, an answer
+/// owed to a HEARTBEAT, a ParticipantMessageData, the end of a lease or a deadline of the
+/// LIVELINESS and DEADLINE policies — in the participant's nanoseconds; 0 when none is. The
+/// adapter's wait never lasts past it, so that every status is counted when its time comes.
+pub fn Participant.timer_due(p: Participant) -> u64 {
+    let due = if p.next_announce_ns < p.next_heartbeat_ns { p.next_announce_ns } else { p.next_heartbeat_ns }
+    let due = sooner(due, Participant.reply_due(p))
+    let due = sooner(due, pmd_due(p))
+    for e in p.endpoints {
+        if e.alive {
+            due = sooner(due, e.lease_until_ns)
+        }
+        if e.is_writer {
+            if e.keyed {
+                for r in e.registered {
+                    due = sooner(due, r.deadline_at_ns)
+                }
+            } else {
+                due = sooner(due, e.deadline_at_ns)
+            }
+        } else {
+            for k in e.readers {
+                if k.alive {
+                    due = sooner(due, k.lease_until_ns)
+                }
+                if e.keyed {
+                    for inst in e.instances {
+                        due = sooner(due, inst.deadline_at_ns)
+                    }
+                } else {
+                    due = sooner(due, k.deadline_at_ns)
+                }
+            }
+        }
+    }
+    due
+}
+
 /// When the next answer a HEARTBEAT called for is due — of the SEDP readers and of every
-/// reliable user reader — in the participant's nanoseconds; 0 when none is pending. The
-/// adapter's wait never lasts past it.
+/// reliable user reader — in the participant's nanoseconds; 0 when none is pending.
 pub fn Participant.reply_due(p: Participant) -> u64 {
     let due: u64 = 0
     for s in p.sedp_readers {

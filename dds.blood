@@ -309,6 +309,53 @@ pub fn DomainParticipant.unregister_instance<T: TypeSupport>(mut p: DomainPartic
     .Ok(())
 }
 
+/// The REQUESTED_DEADLINE_MISSED status of `reader` (§ 2.2.3.7): how many deadline periods
+/// passed without a sample of an instance, in total and since the status was last read — which
+/// this does — and the instance missed last.
+pub fn DomainParticipant.requested_deadline_missed<T: TypeSupport>(mut p: DomainParticipant, reader: DataReader<T>) -> Result<StatusCount, str> {
+    Participant.requested_deadline_missed(mut p.core, reader.guid)
+}
+
+/// The OFFERED_DEADLINE_MISSED status of `writer` (§ 2.2.3.7): how many deadline periods
+/// passed without it writing an instance, in total and since the status was last read — which
+/// this does.
+pub fn DomainParticipant.offered_deadline_missed<T: TypeSupport>(mut p: DomainParticipant, writer: DataWriter<T>) -> Result<StatusCount, str> {
+    Participant.offered_deadline_missed(mut p.core, writer.guid)
+}
+
+/// The LIVELINESS_CHANGED status of `reader` (§ 2.2.3.11): how many matched writers are alive
+/// and how many not, the changes since the status was last read — which this does — and the
+/// writer that changed last.
+pub fn DomainParticipant.liveliness_changed<T: TypeSupport>(mut p: DomainParticipant, reader: DataReader<T>) -> Result<LivelinessChanged, str> {
+    Participant.liveliness_changed(mut p.core, reader.guid)
+}
+
+/// The LIVELINESS_LOST status of `writer` (§ 2.2.3.11): how many times it let its lease pass
+/// without asserting itself, in total and since the status was last read — which this does.
+pub fn DomainParticipant.liveliness_lost<T: TypeSupport>(mut p: DomainParticipant, writer: DataWriter<T>) -> Result<StatusCount, str> {
+    Participant.liveliness_lost(mut p.core, writer.guid)
+}
+
+/// Asserts the liveliness of `writer` (§ 2.2.3.11): with MANUAL_BY_TOPIC a final HEARTBEAT with
+/// the liveliness flag goes to its readers; with AUTOMATIC or MANUAL_BY_PARTICIPANT a
+/// ParticipantMessageData goes to every known participant. A writer with an infinite lease
+/// needs it not.
+pub fn DomainParticipant.assert_liveliness<T: TypeSupport>(mut p: DomainParticipant, writer: DataWriter<T>) -> Result<(), str> needs { std.sys.Net } {
+    let datagrams = match Participant.assert_writer(mut p.core, writer.guid) {
+        .Ok(d) => d,
+        .Err(m) => return .Err(m),
+    }
+    DomainParticipant.send(mut p, datagrams)
+    .Ok(())
+}
+
+/// Asserts the liveliness of the participant (§ 2.2.3.11): every writer of its with
+/// MANUAL_BY_PARTICIPANT is alive for its lease from now.
+pub fn DomainParticipant.assert_participant_liveliness(mut p: DomainParticipant) needs { std.sys.Net } {
+    let datagrams = Participant.assert_participant(mut p.core)
+    DomainParticipant.send(mut p, datagrams)
+}
+
 /// Takes every sample of `reader`, decoded, oldest first: the values, and the changes of
 /// instance state that carry none. A sample that does not decode fails the whole take, by type
 /// and topic.

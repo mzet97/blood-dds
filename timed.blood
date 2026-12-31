@@ -120,3 +120,177 @@ fn expire_queue(mut p: Participant, i: u64) {
     p.stats.samples_expired += before - p.endpoints[i].queue.len()
     reclaim_instances(mut p, i)
 }
+
+/// What the clock does to the LIVELINESS (§ 2.2.3.11): a reader whose matched writer let its
+/// lease pass sees it not alive — the counts change and the writer leaves the reader's
+/// instances — and a MANUAL writer that let its own lease pass counts a loss. Each happens once
+/// per lease that passes: a writer that stays not alive counts no more.
+fn check_liveliness(mut p: Participant) {
+    for i in 0..p.endpoints.len() {
+        if p.endpoints[i].is_writer {
+            if p.endpoints[i].alive && p.endpoints[i].lease_until_ns != 0 && p.now_ns >= p.endpoints[i].lease_until_ns {
+                p.endpoints[i].alive = false
+                p.endpoints[i].lease_until_ns = 0
+                p.endpoints[i].statuses.liveliness_lost = StatusCount.bumped(p.endpoints[i].statuses.liveliness_lost, 1, .None)
+            }
+        } else {
+            let k: u64 = 0
+            while k < p.endpoints[i].readers.len() {
+                if p.endpoints[i].readers[k].alive && p.endpoints[i].readers[k].lease_until_ns != 0 && p.now_ns >= p.endpoints[i].readers[k].lease_until_ns {
+                    let w = p.endpoints[i].readers[k].writer
+                    p.endpoints[i].readers[k].alive = false
+                    p.endpoints[i].readers[k].lease_until_ns = 0
+                    writer_withdrawn(mut p, i, w)
+                    p.endpoints[i].statuses.liveliness_changed.alive_count -= 1
+                    p.endpoints[i].statuses.liveliness_changed.alive_count_change -= 1
+                    p.endpoints[i].statuses.liveliness_changed.not_alive_count += 1
+                    p.endpoints[i].statuses.liveliness_changed.not_alive_count_change += 1
+                    p.endpoints[i].statuses.liveliness_changed.last_publication_handle = w
+                }
+                k += 1
+            }
+        }
+    }
+}
+
+/// The reception state `k` of reader `i` heard from its writer (§ 2.2.3.11): the writer is
+/// alive for its lease from now — and alive again, with the counts, if it was not. A writer
+/// with an infinite lease needs no sign.
+fn renew_reader(mut p: Participant, i: u64, k: u64) {
+    let lease = p.endpoints[i].readers[k].lease_ns
+    if lease == 0 {
+        return
+    }
+    p.endpoints[i].readers[k].lease_until_ns = p.now_ns + lease
+    if !p.endpoints[i].readers[k].alive {
+        let w = p.endpoints[i].readers[k].writer
+        p.endpoints[i].readers[k].alive = true
+        p.endpoints[i].statuses.liveliness_changed.alive_count += 1
+        p.endpoints[i].statuses.liveliness_changed.alive_count_change += 1
+        p.endpoints[i].statuses.liveliness_changed.not_alive_count -= 1
+        p.endpoints[i].statuses.liveliness_changed.not_alive_count_change -= 1
+        p.endpoints[i].statuses.liveliness_changed.last_publication_handle = w
+    }
+}
+
+/// Renews, in every reader of ours, the writers of kind `kind` of the participant `prefix`: what
+/// a ParticipantMessageData of the kind does (§ 8.4.13), and an announcement for the AUTOMATIC
+/// ones.
+fn renew_kind(mut p: Participant, prefix: blood_rtps.GuidPrefix, kind: LivelinessKind) {
+    for i in 0..p.endpoints.len() {
+        if !p.endpoints[i].is_writer {
+            for k in 0..p.endpoints[i].readers.len() {
+                if p.endpoints[i].readers[k].writer.prefix == prefix && p.endpoints[i].readers[k].liveliness == kind {
+                    renew_reader(mut p, i, k)
+                }
+            }
+        }
+    }
+}
+
+/// The two kinds of ParticipantMessageData (§ 8.4.13.4, Figure 8.26).
+pub const PMD_AUTOMATIC: u32 = 0
+pub const PMD_MANUAL: u32 = 1
+
+/// A long of a ParticipantMessageData payload at `at`, in the byte order its encapsulation names.
+fn long_at(b: [u8], at: u64, little: bool) -> u32 {
+    if little {
+        b[at].to_u32() | (b[at + 1].to_u32() << 8) | (b[at + 2].to_u32() << 16) | (b[at + 3].to_u32() << 24)
+    } else {
+        (b[at].to_u32() << 24) | (b[at + 1].to_u32() << 16) | (b[at + 2].to_u32() << 8) | b[at + 3].to_u32()
+    }
+}
+
+/// The octets of a ParticipantMessageData as CycloneDDS writes it: CDR_LE, the participant's
+/// prefix, the kind, and an octet sequence of one byte, padded to four (§ 8.4.13.4).
+fn pmd_payload_of(prefix: blood_rtps.GuidPrefix, kind: u32) -> Vec<u8> {
+    let v: Vec<u8> = Vec.new<u8>()
+    v.push_bytes([0u8, 1, 0, 0])
+    v.push_bytes(prefix.bytes)
+    v.push_u32_le(kind)
+    v.push_u32_le(1)
+    v.push(0)
+    v.push(0)
+    v.push(0)
+    v.push(0)
+    v
+}
+
+/// A ParticipantMessageData of kind `kind` from the BuiltinParticipantMessageWriter (§ 8.4.13.5):
+/// one DATA to each locator in `dests`, its INFO_DST naming the participant, with no inline QoS
+/// and best effort — a lost one is not missed, the next comes within the lease. The sequence
+/// number grows by one for all of them: it is one sample.
+fn pmd_to(mut p: Participant, kind: u32, dests: Vec<blood_rtps.Locator>) -> Vec<Datagram> {
+    let out: Vec<Datagram> = Vec.new<Datagram>()
+    p.pmd_sn += 1
+    let payload = pmd_payload_of(p.config.prefix, kind)
+    for d in dests {
+        let m = blood_rtps.Message.new(header(p))
+        m.push(blood_rtps.Submessage.InfoDestination { guid_prefix: destination_prefix(p, d) })
+        m.push(blood_rtps.Submessage.Data {
+            reader_id: blood_rtps.ENTITYID_P2P_BUILTIN_PARTICIPANT_MESSAGE_READER,
+            writer_id: blood_rtps.ENTITYID_P2P_BUILTIN_PARTICIPANT_MESSAGE_WRITER,
+            writer_sn: blood_rtps.SequenceNumber.from_u64(p.pmd_sn),
+            inline_qos: [],
+            payload: blood_rtps.SerializedPayload.new(payload.view_of()),
+            payload_is_key: false,
+        })
+        let bytes = match encoded(p, m) {
+            .Ok(b) => b,
+            .Err(_) => return out,
+        }
+        p.stats.pmd_sent += 1
+        out.push(Datagram { to: d, bytes })
+    }
+    out
+}
+
+/// The smallest finite lease among the participant's writers of kind `kind`; 0 when there is none.
+fn smallest_lease(p: Participant, kind: LivelinessKind) -> u64 {
+    let lease: u64 = 0
+    for e in p.endpoints {
+        if e.is_writer && e.qos.liveliness == kind && e.qos.lease_ns != 0 && (lease == 0 || e.qos.lease_ns < lease) {
+            lease = e.qos.lease_ns
+        }
+    }
+    lease
+}
+
+/// When the next ParticipantMessageData is due, in the participant's nanoseconds; 0 when none:
+/// the automatic kind at four fifths of the smallest lease among the AUTOMATIC writers, and the
+/// manual kind — when a write or an assert called for it — no faster than a third of the
+/// smallest lease among the MANUAL_BY_PARTICIPANT writers.
+fn pmd_due(p: Participant) -> u64 {
+    let due: u64 = 0
+    let auto = smallest_lease(p, .AUTOMATIC)
+    if auto != 0 {
+        due = sooner(due, p.next_pmd_auto_ns)
+    }
+    if p.pmd_manual_pending {
+        let manual = smallest_lease(p, .MANUAL_BY_PARTICIPANT)
+        due = sooner(due, p.last_pmd_manual_ns + manual / 3)
+    }
+    due
+}
+
+/// The ParticipantMessageData the timer owes (§ 8.4.13.5): the automatic kind for the
+/// AUTOMATIC writers, every four fifths of their smallest lease — faster than the lease, as
+/// CycloneDDS spaces them — and the manual kind when a write or an assert on a
+/// MANUAL_BY_PARTICIPANT writer called for it, to each known participant's metatraffic locators.
+fn send_pmd(mut p: Participant, mut out: Vec<Datagram>) {
+    let dests = known_metatraffic(p)
+    let auto = smallest_lease(p, .AUTOMATIC)
+    if auto != 0 && p.now_ns >= p.next_pmd_auto_ns {
+        p.next_pmd_auto_ns = p.now_ns + auto - auto / 5
+        if dests.len() > 0 {
+            out.append_move(pmd_to(mut p, PMD_AUTOMATIC, dests))
+        }
+    }
+    if p.pmd_manual_pending && p.now_ns >= p.last_pmd_manual_ns + smallest_lease(p, .MANUAL_BY_PARTICIPANT) / 3 {
+        p.pmd_manual_pending = false
+        p.last_pmd_manual_ns = p.now_ns
+        if dests.len() > 0 {
+            out.append_move(pmd_to(mut p, PMD_MANUAL, dests))
+        }
+    }
+}

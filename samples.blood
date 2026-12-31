@@ -65,6 +65,8 @@ pub fn Participant.write(mut p: Participant, writer: blood_rtps.Guid, move paylo
 /// `key_hash` the KeyHash of its instance, which the DATA — or its first fragment — carries.
 fn send_sample_from(mut p: Participant, i: u64, move padded: Vec<u8>, kind: u8, key_hash: Option<[u8; 16]>) -> Vec<Datagram> {
     let writer = p.endpoints[i].guid
+    // A write, a dispose or an unregister asserts the writer's liveliness (§ 2.2.3.11).
+    assert_writer(mut p, i)
     let pendings: Vec<Pending> = Vec.new<Pending>()
     // The source time of the sample (§ 2.2.3.16), when the writer has a lifespan to count from.
     let ts: Option<blood_rtps.Time> = if p.endpoints[i].qos.lifespan_ns != 0 {
@@ -205,6 +207,113 @@ pub fn Participant.offered_deadline_missed(mut p: Participant, writer: blood_rtp
     .Ok(out)
 }
 
+/// Notes that the writer `i` asserted its liveliness (§ 2.2.3.11): it is alive again if it was
+/// not, and a MANUAL writer's lease — its own with MANUAL_BY_TOPIC, every such writer's of the
+/// participant with MANUAL_BY_PARTICIPANT — runs from now. With MANUAL_BY_PARTICIPANT the
+/// participant owes a ParticipantMessageData of the manual kind (§ 8.4.13), which its timer sends.
+fn assert_writer(mut p: Participant, i: u64) {
+    let lease = p.endpoints[i].qos.lease_ns
+    p.endpoints[i].last_assert_ns = p.now_ns
+    p.endpoints[i].alive = true
+    if lease == 0 || p.endpoints[i].qos.liveliness == .AUTOMATIC {
+        p.endpoints[i].lease_until_ns = 0
+    } else if p.endpoints[i].qos.liveliness == .MANUAL_BY_TOPIC {
+        p.endpoints[i].lease_until_ns = p.now_ns + lease
+    } else {
+        for j in 0..p.endpoints.len() {
+            if p.endpoints[j].is_writer && p.endpoints[j].qos.liveliness == .MANUAL_BY_PARTICIPANT {
+                p.endpoints[j].lease_until_ns = if p.endpoints[j].qos.lease_ns == 0 { 0 } else { p.now_ns + p.endpoints[j].qos.lease_ns }
+            }
+        }
+        p.pmd_manual_pending = true
+    }
+}
+
+/// Asserts the liveliness of `writer` (§ 2.2.3.11, `assert_liveliness` on a DataWriter): with
+/// MANUAL_BY_TOPIC a final HEARTBEAT with the liveliness flag goes to its readers at once
+/// (§ 8.7.2.2.3); with AUTOMATIC a ParticipantMessageData of the automatic kind, and with
+/// MANUAL_BY_PARTICIPANT one of the manual kind, go to every known participant (§ 8.4.13). The
+/// error names a GUID that is no writer of ours.
+pub fn Participant.assert_writer(mut p: Participant, writer: blood_rtps.Guid) -> Result<Vec<Datagram>, str> {
+    let i = match Participant.endpoint(p, writer) {
+        .Some(i) => i,
+        .None => return .Err("no endpoint with this GUID"),
+    }
+    if !p.endpoints[i].is_writer {
+        return .Err("the endpoint is not a writer")
+    }
+    assert_writer(mut p, i)
+    let out: Vec<Datagram> = Vec.new<Datagram>()
+    if p.endpoints[i].qos.liveliness == .MANUAL_BY_TOPIC {
+        let pendings: Vec<Pending> = Vec.new<Pending>()
+        queue_to_each(mut pendings, [p.endpoints[i].writer.assert_liveliness()], reader_locators(p, i), p.endpoints[i].writer)
+        out.append_move(emit(p, pendings))
+    } else {
+        let kind = if p.endpoints[i].qos.liveliness == .AUTOMATIC { PMD_AUTOMATIC } else { PMD_MANUAL }
+        p.pmd_manual_pending = false
+        p.last_pmd_manual_ns = p.now_ns
+        let dests = known_metatraffic(p)
+        if dests.len() > 0 {
+            out.append_move(pmd_to(mut p, kind, dests))
+        }
+    }
+    .Ok(out)
+}
+
+/// Asserts the liveliness of the participant (§ 2.2.3.11, `assert_liveliness` on a
+/// DomainParticipant): every writer of its with MANUAL_BY_PARTICIPANT is alive for its lease from
+/// now, and a ParticipantMessageData of the manual kind goes at once to every known participant.
+pub fn Participant.assert_participant(mut p: Participant) -> Vec<Datagram> {
+    for j in 0..p.endpoints.len() {
+        if p.endpoints[j].is_writer && p.endpoints[j].qos.liveliness == .MANUAL_BY_PARTICIPANT {
+            p.endpoints[j].last_assert_ns = p.now_ns
+            p.endpoints[j].alive = true
+            p.endpoints[j].lease_until_ns = if p.endpoints[j].qos.lease_ns == 0 { 0 } else { p.now_ns + p.endpoints[j].qos.lease_ns }
+        }
+    }
+    p.pmd_manual_pending = false
+    p.last_pmd_manual_ns = p.now_ns
+    let out: Vec<Datagram> = Vec.new<Datagram>()
+    let dests = known_metatraffic(p)
+    if dests.len() > 0 {
+        out.append_move(pmd_to(mut p, PMD_MANUAL, dests))
+    }
+    out
+}
+
+/// The LIVELINESS_CHANGED status of `reader` (§ 2.2.3.11): how many matched writers are alive
+/// and how many not, the changes since the status was last read — which this does — and the
+/// writer that changed last. The error names a GUID that is no reader of ours.
+pub fn Participant.liveliness_changed(mut p: Participant, reader: blood_rtps.Guid) -> Result<LivelinessChanged, str> {
+    let i = match Participant.endpoint(p, reader) {
+        .Some(i) => i,
+        .None => return .Err("no endpoint with this GUID"),
+    }
+    if p.endpoints[i].is_writer {
+        return .Err("the endpoint is not a reader")
+    }
+    let out = p.endpoints[i].statuses.liveliness_changed
+    p.endpoints[i].statuses.liveliness_changed.alive_count_change = 0
+    p.endpoints[i].statuses.liveliness_changed.not_alive_count_change = 0
+    .Ok(out)
+}
+
+/// The LIVELINESS_LOST status of `writer` (§ 2.2.3.11): how many times it let its lease pass
+/// without asserting itself, in total and since the status was last read — which this does. The
+/// error names a GUID that is no writer of ours.
+pub fn Participant.liveliness_lost(mut p: Participant, writer: blood_rtps.Guid) -> Result<StatusCount, str> {
+    let i = match Participant.endpoint(p, writer) {
+        .Some(i) => i,
+        .None => return .Err("no endpoint with this GUID"),
+    }
+    if !p.endpoints[i].is_writer {
+        return .Err("the endpoint is not a writer")
+    }
+    let out = p.endpoints[i].statuses.liveliness_lost
+    p.endpoints[i].statuses.liveliness_lost = StatusCount.reset(out)
+    .Ok(out)
+}
+
 /// Unregisters the instance of `key_hash` from `writer` (§ 2.2.2.4.2.7): a DATA with the key
 /// alone, PID_KEY_HASH and STATUS_INFO with the unregister flag — and the dispose flag too when
 /// the instance is still alive, as WRITER_DATA_LIFECYCLE's autodispose_unregistered_instances
@@ -325,6 +434,16 @@ fn forget_remote_endpoint(mut p: Participant, g: blood_rtps.Guid) {
             let k = 0
             while k < p.endpoints[i].readers.len() {
                 if p.endpoints[i].readers[k].writer == g {
+                    // A writer that is deleted leaves the LIVELINESS_CHANGED counts as it was,
+                    // alive or not (§ 2.2.3.11); the changes follow the counts.
+                    if p.endpoints[i].readers[k].alive {
+                        p.endpoints[i].statuses.liveliness_changed.alive_count -= 1
+                        p.endpoints[i].statuses.liveliness_changed.alive_count_change -= 1
+                    } else {
+                        p.endpoints[i].statuses.liveliness_changed.not_alive_count -= 1
+                        p.endpoints[i].statuses.liveliness_changed.not_alive_count_change -= 1
+                    }
+                    p.endpoints[i].statuses.liveliness_changed.last_publication_handle = g
                     p.endpoints[i].readers.try_remove(k)
                 } else {
                     k += 1

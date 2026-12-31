@@ -250,9 +250,7 @@ fn receive(mut p: DomainParticipant) -> Result<u64, std.sys.IoError> needs { std
 /// datagrams were handled. Never waits past a due timer, so there is no busy waiting.
 pub fn DomainParticipant.poll(mut p: DomainParticipant, max_wait_ns: Option<u64>) -> Result<u64, str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
     let now = std.sys.Clock.now()
-    let due = if p.core.next_announce_ns < p.core.next_heartbeat_ns { p.core.next_announce_ns } else { p.core.next_heartbeat_ns }
-    let reply = Participant.reply_due(p.core)
-    let due = if reply != 0 && reply < due { reply } else { due }
+    let due = Participant.timer_due(p.core)
     let left = if due > now { due - now } else { 0 }
     let wait: Option<u64> = match max_wait_ns {
         .Some(m) => .Some(if left < m { left } else { m }),

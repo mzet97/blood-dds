@@ -120,12 +120,19 @@ fn add_endpoint(mut p: Participant, k: EndpointKind, move topic: str, move type_
         statuses: Statuses.new(),
         refused: Vec.new<blood_rtps.Guid>(),
         alive: true,
-        lease_until_ns: 0,
+        // A MANUAL writer owes its first assert within a lease of now (§ 2.2.3.11): one that
+        // never writes or asserts is not alive a lease after it was created.
+        lease_until_ns: if writer && qos.liveliness != .AUTOMATIC && qos.lease_ns != 0 { p.now_ns + qos.lease_ns } else { 0 },
         last_assert_ns: 0,
         deadline_at_ns: 0,
         last_write_ns: 0,
     })
     let i = p.endpoints.len() - 1
+    // An AUTOMATIC writer with a lease has the participant assert for it (§ 8.4.13): the first
+    // ParticipantMessageData goes at the next timer.
+    if writer && qos.liveliness == .AUTOMATIC && qos.lease_ns != 0 {
+        p.next_pmd_auto_ns = p.now_ns
+    }
     let pendings: Vec<Pending> = Vec.new<Pending>()
     queue_to_each(mut pendings, actions, known_metatraffic(p), p.sedp_writers[stream])
     pendings.append_move(match_local(mut p, i))

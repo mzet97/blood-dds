@@ -108,8 +108,8 @@ pub fn Participant.on_datagram(mut p: Participant, move bytes: Vec<u8>, from: bl
                 on_data(mut p, mut pendings, mut raw, src, reader_id, writer_id, writer_sn.to_u64() ?? 0, inline_qos, payload_is_key, pl.bytes, from, ts),
             .DataFrag { reader_id, writer_id, writer_sn, fragment_starting_num, fragments_in_submessage, fragment_size, sample_size, inline_qos, payload, .. } =>
                 on_data_frag(mut p, mut pendings, src, reader_id, writer_id, writer_sn.to_u64() ?? 0, fragment_starting_num, fragments_in_submessage, fragment_size, sample_size, inline_qos, payload, ts),
-            .Heartbeat { reader_id, writer_id, first_sn, last_sn, count, is_final, .. } =>
-                on_heartbeat(mut p, mut pendings, src, reader_id, writer_id, first_sn.to_u64() ?? 0, last_sn.to_u64() ?? 0, count, is_final),
+            .Heartbeat { reader_id, writer_id, first_sn, last_sn, count, is_final, liveliness, .. } =>
+                on_heartbeat(mut p, mut pendings, src, reader_id, writer_id, first_sn.to_u64() ?? 0, last_sn.to_u64() ?? 0, count, is_final, liveliness),
             .HeartbeatFrag { reader_id, writer_id, writer_sn, last_fragment_num, count, .. } =>
                 on_heartbeat_frag(mut p, mut pendings, src, reader_id, writer_id, writer_sn.to_u64() ?? 0, last_fragment_num, count),
             .Gap { reader_id, writer_id, gap_start, gap_list, .. } =>
@@ -155,6 +155,8 @@ fn on_data(mut p: Participant, mut out: Vec<Pending>, mut raw: Vec<Datagram>, sr
         raw.append_move(spdp_data(mut p, sn, kind, payload, from))
     } else if is_sedp_writer(writer_id) {
         sedp_data(mut p, mut out, writer, sn, kind, payload)
+    } else if writer_id == blood_rtps.ENTITYID_P2P_BUILTIN_PARTICIPANT_MESSAGE_WRITER {
+        pmd_data(mut p, src, kind, payload)
     } else if !writer_id.is_builtin() {
         user_data(mut p, mut out, writer, sn, kind, inline_hash(inline_qos), payload_is_key, payload, ts)
     }
@@ -183,6 +185,9 @@ fn spdp_data(mut p: Participant, sn: u64, kind: u8, payload: [u8], from: blood_r
             if sn >= p.remotes[i].last_sn {
                 p.remotes[i].last_sn = sn
                 p.remotes[i].lease_until_ns = lease_end(p, data.lease_s)
+                // A participant that announces itself is alive: its AUTOMATIC writers are
+                // renewed with it (§ 2.2.3.11).
+                renew_kind(mut p, data.guid.prefix, .AUTOMATIC)
             }
             return Vec.new<Datagram>()
         }
@@ -231,6 +236,34 @@ fn spdp_data(mut p: Participant, sn: u64, kind: u8, payload: [u8], from: blood_r
     }
     out.append_move(emit(p, pendings))
     out
+}
+
+/// A ParticipantMessageData (§§ 8.4.13.4, 8.4.13.5): the liveliness the participant `src` asserts
+/// for its writers. The prefix it names must be the sender's own and the participant known —
+/// as CycloneDDS reads it; the automatic kind renews its AUTOMATIC writers and the manual kind
+/// its MANUAL_BY_PARTICIPANT ones; one disposing withdraws the participant. Any other kind, or
+/// a payload that is not what the clause writes, changes nothing.
+fn pmd_data(mut p: Participant, src: blood_rtps.GuidPrefix, kind: u8, payload: [u8]) {
+    // The CDR encapsulation, the prefix and the kind: four, twelve and four octets.
+    if payload.len() < 20 || payload[0] != 0 || payload[1] > 1 {
+        return
+    }
+    let named = blood_rtps.GuidPrefix.from_octets(payload[4..16])
+    let participant = blood_rtps.Guid { prefix: src, entity_id: blood_rtps.ENTITYID_PARTICIPANT }
+    if named is .None || named != .Some(src) || !is_remote(p, participant) {
+        return
+    }
+    p.stats.pmd_received += 1
+    if kind & 3 != 0 {
+        forget_participant(mut p, participant)
+        return
+    }
+    let k = long_at(payload, 16, payload[1] == 1)
+    if k == PMD_AUTOMATIC {
+        renew_kind(mut p, src, .AUTOMATIC)
+    } else if k == PMD_MANUAL {
+        renew_kind(mut p, src, .MANUAL_BY_PARTICIPANT)
+    }
 }
 
 /// The whole history of a SEDP writer as Data actions: what a participant that just appeared

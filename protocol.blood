@@ -9,8 +9,9 @@ namespace blood_dds
 /// the confirmation — is not sent yet. It goes after the response delay, from the participant's
 /// timer (`Participant.replies`, § 8.4.12.2 Table 8.77 T5): a HEARTBEAT can overtake the last
 /// datagrams of a large sample, and what arrives meanwhile is no longer asked for. A HEARTBEAT
-/// with the Final flag set is advisory and asks for nothing (T2).
-fn on_heartbeat(mut p: Participant, mut out: Vec<Pending>, src: blood_rtps.GuidPrefix, reader_id: blood_rtps.EntityId, writer_id: blood_rtps.EntityId, first_sn: u64, last_sn: u64, count: u32, final: bool) {
+/// with the Final flag set is advisory and asks for nothing (T2). One with the Liveliness flag
+/// set asserts the liveliness of a user writer (§ 8.7.2.2.3): its readers renew its lease.
+priv fn on_heartbeat(mut p: Participant, mut out: Vec<Pending>, src: blood_rtps.GuidPrefix, reader_id: blood_rtps.EntityId, writer_id: blood_rtps.EntityId, first_sn: u64, last_sn: u64, count: u32, final: bool, liveliness: bool) {
     if src == p.config.prefix {
         return
     }
@@ -32,6 +33,9 @@ fn on_heartbeat(mut p: Participant, mut out: Vec<Pending>, src: blood_rtps.GuidP
             if !p.endpoints[i].is_writer {
                 match reader_state_index(p, i, writer) {
                     .Some(k) => {
+                        if liveliness {
+                            renew_reader(mut p, i, k)
+                        }
                         if p.endpoints[i].readers[k].reliable {
                             let actions = p.endpoints[i].readers[k].state.on_heartbeat(first_sn, last_sn, count, final, now)
                             let meta = metatraffic_of(p, writer.prefix)

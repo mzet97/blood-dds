@@ -1,0 +1,394 @@
+// LIVELINESS (DDS 1.4 § 2.2.3.11; RTPS 2.5 §§ 8.4.13, 8.7.2.2.3): a reader keeps a matched writer
+// alive for its lease after the last sign of it — its data, a HEARTBEAT with the liveliness
+// flag, or its participant's ParticipantMessageData — and counts the writers alive and not; a
+// MANUAL writer that lets its lease pass without asserting counts a loss. The participant
+// asserts for its AUTOMATIC writers with ParticipantMessageData of the automatic kind, and for
+// its MANUAL_BY_PARTICIPANT writers with the manual kind once any of them writes or asserts.
+
+fn lease_qos(kind: blood_dds.LivelinessKind, lease_ns: u64) -> blood_dds.Qos {
+    blood_dds.Qos.with_liveliness(ok_q(move blood_dds.Qos.with_depth(blood_dds.Qos.reliable(), 8)), kind, lease_ns)
+}
+
+fn changed_of(move r: Result<blood_dds.LivelinessChanged, str>) -> blood_dds.LivelinessChanged {
+    match r {
+        .Ok(s) => s,
+        .Err(m) => {
+            assert m == ""
+            blood_dds.LivelinessChanged { alive_count: 0, not_alive_count: 0, alive_count_change: 0, not_alive_count_change: 0, last_publication_handle: blood_dds.no_guid() }
+        },
+    }
+}
+
+fn count_of(move r: Result<blood_dds.StatusCount, str>) -> blood_dds.StatusCount {
+    match r {
+        .Ok(s) => s,
+        .Err(m) => {
+            assert m == ""
+            blood_dds.StatusCount { total_count: 0, total_count_change: 0, last_instance_handle: .None }
+        },
+    }
+}
+
+/// B's reader's LIVELINESS_CHANGED status, read.
+fn changed(mut l: Lab) -> blood_dds.LivelinessChanged {
+    changed_of(move blood_dds.Participant.liveliness_changed(mut l.b, l.r))
+}
+
+/// A's writer's LIVELINESS_LOST status, read.
+fn lost(mut l: Lab) -> blood_dds.StatusCount {
+    count_of(move blood_dds.Participant.liveliness_lost(mut l.a, l.w))
+}
+
+/// Only B's clock moves to `t`; what its timers send goes out.
+fn fire_b(mut l: Lab, t: u64) {
+    l.net.advance_to(t)
+    send_all(mut l.net, 2, l.b.on_timer(t))
+}
+
+/// The index of the DATA from the BuiltinParticipantMessageWriter in a message, and the kind its
+/// ParticipantMessageData names; None when the message carries none.
+fn pmd_at(m: blood_rtps.Message) -> Option<(u64, u32)> {
+    for j in 0..m.submessages.len() {
+        match m.submessages[j] {
+            .Data { writer_id, payload: .Some(pl), .. } => {
+                if writer_id == blood_rtps.ENTITYID_P2P_BUILTIN_PARTICIPANT_MESSAGE_WRITER {
+                    return .Some((j, pmd_kind(pl.bytes)))
+                }
+            },
+            _ => (),
+        }
+    }
+    .None
+}
+
+/// How many datagrams carry a ParticipantMessageData, and how many of those are of another kind
+/// than `kind` or do not go to `to`.
+fn pmd_count(datagrams: Vec<blood_dds.Datagram>, kind: u32, to: Option<blood_rtps.Locator>) -> (u64, u64) fails { blood_rtps.Error } {
+    let n: u64 = 0
+    let wrong: u64 = 0
+    for d in datagrams {
+        match pmd_at(decoded(d.bytes)?) {
+            .Some((_, k)) => {
+                n += 1
+                let elsewhere = match to {
+                    .Some(t) => d.to != t,
+                    .None => false,
+                }
+                if k != kind || elsewhere {
+                    wrong += 1
+                }
+            },
+            .None => (),
+        }
+    }
+    (n, wrong)
+}
+
+/// The datagram among `datagrams` that carries the ParticipantMessageData of kind `kind`: exactly
+/// one, to `to`, and none of another kind or destination among the datagrams. Returned alone, in
+/// a vector; its DATA is the second submessage of its message, after the INFO_DST.
+fn pmd_in(datagrams: Vec<blood_dds.Datagram>, kind: u32, to: blood_rtps.Locator) -> Vec<blood_dds.Datagram> fails { blood_rtps.Error } {
+    let (n, wrong) = pmd_count(datagrams.view_of().to_vec(), kind, .Some(to))?
+    assert n == 1 && wrong == 0
+    let hits: Vec<blood_dds.Datagram> = []
+    for d in datagrams {
+        match pmd_at(decoded(d.bytes.view_of().to_vec())?) {
+            .Some(_) => hits.push(d.clone()),
+            .None => (),
+        }
+    }
+    assert hits.len() == 1 && hits[0].to == to
+    hits
+}
+
+/// The kind of a ParticipantMessageData payload: the long after the encapsulation and the prefix.
+fn pmd_kind(payload: [u8]) -> u32 {
+    let little = payload[1] == 1
+    let b = payload[16..20]
+    if little {
+        b[0].to_u32() | (b[1].to_u32() << 8) | (b[2].to_u32() << 16) | (b[3].to_u32() << 24)
+    } else {
+        (b[0].to_u32() << 24) | (b[1].to_u32() << 16) | (b[2].to_u32() << 8) | b[3].to_u32()
+    }
+}
+
+/// The octets of a ParticipantMessageData as CycloneDDS writes it: CDR_LE, the prefix, the kind,
+/// an octet sequence of one byte, and the padding to four.
+fn pmd_payload(prefix: blood_rtps.GuidPrefix, kind: u32) -> Vec<u8> {
+    let v: Vec<u8> = [0u8, 1, 0, 0].to_vec()
+    v.push_bytes(prefix.bytes)
+    v.push_u32_le(kind)
+    v.push_u32_le(1)
+    v.push_byte(0)
+    v.push_byte(0)
+    v.push_byte(0)
+    v.push_byte(0)
+    v
+}
+
+/// A message from A to B carrying a ParticipantMessageData of `kind`, sent as A's participant.
+fn pmd_from_a(l: Lab, kind: u32, sn: u64, dispose: bool) -> Vec<u8> fails { blood_rtps.Error } {
+    let m = blood_rtps.Message.new(blood_rtps.MessageHeader { version: blood_rtps.PROTOCOL_VERSION, vendor_id: blood_rtps.VENDORID_UNKNOWN, guid_prefix: l.a.config.prefix })
+    m.push(blood_rtps.Submessage.InfoDestination { guid_prefix: l.b.config.prefix })
+    let inline_qos: Vec<blood_rtps.Parameter> = if dispose {
+        [blood_rtps.Parameter { id: blood_rtps.PID_STATUS_INFO, value: [blood_rtps.CHANGE_DISPOSE, 0, 0, 0] }]
+    } else {
+        []
+    }
+    m.push(blood_rtps.Submessage.Data {
+        reader_id: blood_rtps.ENTITYID_P2P_BUILTIN_PARTICIPANT_MESSAGE_READER,
+        writer_id: blood_rtps.ENTITYID_P2P_BUILTIN_PARTICIPANT_MESSAGE_WRITER,
+        writer_sn: blood_rtps.SequenceNumber.from_u64(sn),
+        inline_qos,
+        payload: blood_rtps.SerializedPayload.new(pmd_payload(l.a.config.prefix, kind)),
+        payload_is_key: false,
+    })
+    blood_rtps.encode(m, .LittleEndian)?
+}
+
+test "MANUAL_BY_TOPIC: a writer that stops asserting is not alive on its reader after the lease and its instances lose their writer; an assert is a final HEARTBEAT with the liveliness flag and makes it alive again; the writer counts its losses" {
+    let l = keyed_discovered(lease_qos(.MANUAL_BY_TOPIC, one_second()))
+    let t0 = l.net.now_ns
+    // The writer owed an assert within a lease of its creation and gave none: a second after it
+    // was created it is not alive on the reader, and it counts a first loss.
+    let s = changed(mut l)
+    assert s.alive_count == 0 && s.not_alive_count == 1 && s.not_alive_count_change == 1
+    let w = lost(mut l)
+    assert w.total_count == 1
+    send_all(mut l.net, 1, a_write_keyed(mut l, 7, 1))
+    pump(mut l)
+    // The write asserts the writer: alive again.
+    let s = changed(mut l)
+    assert s.alive_count == 1 && s.not_alive_count == 0 && s.alive_count_change == 1 && s.not_alive_count_change == -1
+    assert s.last_publication_handle == l.w
+    // The write asserted the writer at t0: alive until t0 + 1 s.
+    fire(mut l, t0 + one_second() - 1)
+    pump(mut l)
+    let s = changed(mut l)
+    assert s.alive_count == 1 && s.not_alive_count == 0 && s.alive_count_change == 0 && s.not_alive_count_change == 0
+    // The lease ends: not alive, its instance without writers; the writer lost its liveliness once.
+    fire(mut l, t0 + one_second())
+    pump(mut l)
+    let s = changed(mut l)
+    assert s.alive_count == 0 && s.not_alive_count == 1
+    assert s.alive_count_change == -1 && s.not_alive_count_change == 1 && s.last_publication_handle == l.w
+    assert instances_of(l)[0] == (blood_dds.INSTANCE_NOT_ALIVE_NO_WRITERS, 0, 0, 0)
+    let w = lost(mut l)
+    assert w.total_count == 2 && w.total_count_change == 1
+    // Another period not alive: counted no more.
+    fire(mut l, t0 + 2 * one_second())
+    pump(mut l)
+    assert lost(mut l).total_count == 2
+    let s = changed(mut l)
+    assert s.alive_count == 0 && s.not_alive_count == 1 && s.not_alive_count_change == 0
+    // The writer asserts: a final HEARTBEAT with the liveliness flag, on the way its data goes.
+    let out = ok_sends(move l.a.assert_writer(l.w))
+    assert out.len() == 1 && out[0].to == l.b.default_unicast
+    let m = decoded(out[0].bytes)?
+    assert m.submessages.len() == 2
+    match m.submessages[1] {
+        .Heartbeat { is_final, liveliness, writer_id, .. } => {
+            assert is_final && liveliness && writer_id == l.w.entity_id
+        },
+        _ => assert false,
+    }
+    send_all(mut l.net, 1, out)
+    pump(mut l)
+    let s = changed(mut l)
+    assert s.alive_count == 1 && s.not_alive_count == 0 && s.alive_count_change == 1 && s.not_alive_count_change == -1
+    // Alive again for a lease from the assert, on both sides.
+    fire(mut l, t0 + 2 * one_second() + 500000000)
+    pump(mut l)
+    assert lost(mut l).total_count == 2
+    assert changed(mut l).alive_count == 1
+    fire(mut l, t0 + 3 * one_second())
+    pump(mut l)
+    assert lost(mut l).total_count == 3
+    assert changed(mut l).not_alive_count == 1
+}
+
+test "AUTOMATIC: the participant asserts for its writers with ParticipantMessageData of the automatic kind, faster than the smallest lease, and the reader keeps them alive while the participant's timer runs; a participant that falls silent loses them after the lease" {
+    let l = discovered(lease_qos(.AUTOMATIC, one_second()))
+    let t0 = l.net.now_ns
+    assert changed(mut l).alive_count == 1
+    // One went at the tick's first timer (start + 1 s); the next is due at four fifths of the
+    // lease later, start + 1.8 s. Not before.
+    assert l.a.pmd_sn == 1
+    let (n, _) = pmd_count(l.a.on_timer(t0 + 200000000), 0, .None)?
+    assert n == 0
+    let out = l.a.on_timer(t0 + 300000000)
+    // To the reader's metatraffic port, in the message CycloneDDS reads: CDR_LE, the writer
+    // participant's prefix, the automatic kind (0), one octet.
+    let d = pmd_in(out, 0, l.b.metatraffic)?
+    let m = decoded(d[0].bytes)?
+    assert m.submessages.len() == 2
+    match m.submessages[0] {
+        .InfoDestination { guid_prefix } => assert guid_prefix == l.b.config.prefix,
+        _ => assert false,
+    }
+    match m.submessages[1] {
+        .Data { reader_id, writer_id, writer_sn, inline_qos, payload_is_key, payload: .Some(pl), .. } => {
+            assert reader_id == blood_rtps.ENTITYID_P2P_BUILTIN_PARTICIPANT_MESSAGE_READER
+            assert writer_id == blood_rtps.ENTITYID_P2P_BUILTIN_PARTICIPANT_MESSAGE_WRITER
+            assert writer_sn == blood_rtps.SequenceNumber.from_u64(2) && inline_qos.len() == 0 && !payload_is_key
+            assert std.bytes.eq(pl.bytes.to_vec(), pmd_payload(l.a.config.prefix, 0))
+        },
+        _ => assert false,
+    }
+    send_all(mut l.net, 1, d)
+    pump(mut l)
+    // Three seconds of the participant's timer, half a second at a time: alive throughout.
+    let t = t0 + 300000000
+    let rounds: u64 = 0
+    while rounds < 6 {
+        let now = t + (rounds + 1) * 500000000
+        l.net.advance_to(now)
+        send_all(mut l.net, 1, l.a.on_timer(now))
+        send_all(mut l.net, 2, l.b.on_timer(now))
+        pump(mut l)
+        rounds += 1
+    }
+    assert l.a.pmd_sn >= 5
+    let end = t + 6 * 500000000
+    let s = changed(mut l)
+    assert s.alive_count == 1 && s.not_alive_count == 0
+    // The participant falls silent: only the reader's clock moves. The last sign of it came at
+    // most four fifths of the lease ago; a tenth of a second on it is still alive, a second and
+    // a half is not.
+    fire_b(mut l, end + 100000000)
+    pump(mut l)
+    assert changed(mut l).alive_count == 1
+    fire_b(mut l, end + one_second() + 500000000)
+    pump(mut l)
+    let s = changed(mut l)
+    assert s.alive_count == 0 && s.not_alive_count == 1
+    // An AUTOMATIC writer never counts a loss: the service answers for it.
+    assert lost(mut l).total_count == 0
+}
+
+test "a ParticipantMessageData renews the writers of the prefix it names and that sent it; one naming another prefix is ignored; one disposing withdraws the participant; an SPDP announcement renews the automatic ones" {
+    let l = discovered(lease_qos(.AUTOMATIC, one_second()))
+    let t0 = l.net.now_ns
+    // The writer falls not alive: only the reader's clock moves for two seconds.
+    fire_b(mut l, t0 + 2 * one_second())
+    pump(mut l)
+    assert changed(mut l).not_alive_count == 1
+    // The manual kind from A's prefix, sent as A: an automatic writer is not renewed by it.
+    let answers = l.b.on_datagram(pmd_from_a(l, 1, 5, false)?, l.a.metatraffic)
+    send_all(mut l.net, 2, answers)
+    pump(mut l)
+    assert changed(mut l).alive_count == 0
+    // The automatic kind: alive again.
+    let answers = l.b.on_datagram(pmd_from_a(l, 0, 6, false)?, l.a.metatraffic)
+    send_all(mut l.net, 2, answers)
+    pump(mut l)
+    let s = changed(mut l)
+    assert s.alive_count == 1 && s.alive_count_change == 1
+    // Naming another prefix than the sender's: ignored.
+    let foreign = blood_rtps.Message.new(blood_rtps.MessageHeader { version: blood_rtps.PROTOCOL_VERSION, vendor_id: blood_rtps.VENDORID_UNKNOWN, guid_prefix: l.a.config.prefix })
+    foreign.push(blood_rtps.Submessage.InfoDestination { guid_prefix: l.b.config.prefix })
+    foreign.push(blood_rtps.Submessage.Data {
+        reader_id: blood_rtps.ENTITYID_P2P_BUILTIN_PARTICIPANT_MESSAGE_READER,
+        writer_id: blood_rtps.ENTITYID_P2P_BUILTIN_PARTICIPANT_MESSAGE_WRITER,
+        writer_sn: blood_rtps.SequenceNumber.from_u64(7),
+        inline_qos: [],
+        payload: blood_rtps.SerializedPayload.new(pmd_payload(l.b.config.prefix, 0)),
+        payload_is_key: false,
+    })
+    let answers = l.b.on_datagram(blood_rtps.encode(foreign, .LittleEndian)?, l.a.metatraffic)
+    send_all(mut l.net, 2, answers)
+    fire_b(mut l, t0 + 3 * one_second() + 200000000)
+    pump(mut l)
+    // Not renewed by the foreign one: its lease ended at t0 + 3 s.
+    assert changed(mut l).not_alive_count == 1
+    // An SPDP announcement from A renews its automatic writers.
+    let four = blood_rtps.Message.new(blood_rtps.MessageHeader { version: blood_rtps.PROTOCOL_VERSION, vendor_id: blood_rtps.VENDORID_UNKNOWN, guid_prefix: l.a.config.prefix })
+    four.push(blood_rtps.Submessage.InfoDestination { guid_prefix: blood_rtps.GUID_PREFIX_UNKNOWN })
+    four.push(blood_rtps.Submessage.Data {
+        reader_id: blood_rtps.ENTITYID_SPDP_BUILTIN_PARTICIPANT_READER,
+        writer_id: blood_rtps.ENTITYID_SPDP_BUILTIN_PARTICIPANT_WRITER,
+        writer_sn: blood_rtps.SequenceNumber.from_u64(9),
+        inline_qos: [],
+        payload: blood_rtps.SerializedPayload.new(blood_dds.spdp_payload(blood_rtps.Guid.participant(l.w), l.a.metatraffic, l.a.default_unicast, 20, 37)?),
+        payload_is_key: false,
+    })
+    let answers = l.b.on_datagram(blood_rtps.encode(four, .LittleEndian)?, l.a.metatraffic)
+    send_all(mut l.net, 2, answers)
+    let s = changed(mut l)
+    assert s.alive_count == 1 && s.alive_count_change == 1
+    // The same ParticipantMessageData with the dispose flag withdraws the participant.
+    let answers = l.b.on_datagram(pmd_from_a(l, 0, 10, true)?, l.a.metatraffic)
+    send_all(mut l.net, 2, answers)
+    assert l.b.remotes.len() == 0 && blood_dds.Participant.matched(l.b, l.r) == 0
+    let s = changed(mut l)
+    assert s.alive_count == 0 && s.alive_count_change == -1
+}
+
+test "MANUAL_BY_PARTICIPANT: the writers owe an assert within a lease of their creation; a write on one has the participant assert for them all on its next timer — ParticipantMessageData of the manual kind, no faster than a third of the lease — and the participant's own assert sends it at once" {
+    let l = pair_lab(lease_qos(.MANUAL_BY_PARTICIPANT, one_second()))
+    let (w2, _) = ok_pair(move l.a.add_writer("T", "Ty", lease_qos(.MANUAL_BY_PARTICIPANT, one_second())))
+    send_all(mut l.net, 1, l.a.on_timer(start_ns()))
+    pump(mut l)
+    tick(mut l)
+    assert blood_dds.Participant.matched(l.b, l.r) == 2
+    let t0 = l.net.now_ns
+    // Neither writer asserted within a lease of its creation: both are not alive on the reader,
+    // and each counts a loss.
+    let s = changed(mut l)
+    assert s.alive_count == 0 && s.not_alive_count == 2
+    assert lost(mut l).total_count == 1
+    // A write on the first writer asserts both: nothing goes at once; the next timer sends the
+    // manual kind once, to the reader's metatraffic port, and both are alive again.
+    send_all(mut l.net, 1, a_write(mut l, 1))
+    pump(mut l)
+    assert l.a.pmd_sn == 0
+    let out = l.a.on_timer(t0 + 100000000)
+    let d = pmd_in(out, 1, l.b.metatraffic)?
+    send_all(mut l.net, 1, d)
+    pump(mut l)
+    assert l.a.pmd_sn == 1
+    let s = changed(mut l)
+    assert s.alive_count == 2 && s.not_alive_count == 0 && s.alive_count_change == 2
+    // Both leases run from that moment; a second and a half on they have both ended. No manual
+    // kind goes for a writer that did not assert again.
+    fire_b(mut l, t0 + one_second() + 500000000)
+    pump(mut l)
+    let s = changed(mut l)
+    assert s.alive_count == 0 && s.not_alive_count == 2
+    let (n, _) = pmd_count(l.a.on_timer(t0 + one_second() + 500000000), 1, .None)?
+    assert n == 0
+    assert lost(mut l).total_count == 2
+    // The participant asserts: sent at once, whatever went before.
+    let out = l.a.assert_participant()
+    let d = pmd_in(out, 1, l.b.metatraffic)?
+    let m = decoded(d[0].bytes)?
+    assert m.submessages.len() == 2
+    match m.submessages[1] {
+        .Data { writer_sn, payload: .Some(pl), .. } => {
+            assert writer_sn == blood_rtps.SequenceNumber.from_u64(2)
+            assert std.bytes.eq(pl.bytes.to_vec(), pmd_payload(l.a.config.prefix, 1))
+        },
+        _ => assert false,
+    }
+    send_all(mut l.net, 1, d)
+    pump(mut l)
+    let s = changed(mut l)
+    assert s.alive_count == 2 && s.not_alive_count == 0
+    // And the second writer, never written, is alive too, for its lease.
+    match blood_dds.Participant.endpoint(l.a, w2) {
+        .Some(j) => {
+            assert l.a.endpoints[j].alive
+            assert l.a.endpoints[j].lease_until_ns == t0 + one_second() + 500000000 + one_second()
+        },
+        .None => assert false,
+    }
+    // A write a tenth of a second later: no faster than a third of the lease; at four tenths it goes.
+    send_all(mut l.net, 1, a_write(mut l, 2))
+    pump(mut l)
+    let (n, _) = pmd_count(l.a.on_timer(t0 + one_second() + 600000000), 1, .None)?
+    assert n == 0 && l.a.pmd_sn == 2
+    let out = l.a.on_timer(t0 + one_second() + 900000000)
+    let d = pmd_in(out, 1, l.b.metatraffic)?
+    assert l.a.pmd_sn == 3
+    send_all(mut l.net, 1, d)
+}
