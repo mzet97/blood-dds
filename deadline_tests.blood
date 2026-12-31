@@ -1,0 +1,122 @@
+// DEADLINE (DDS 1.4 § 2.2.3.7): a reader that expects a sample of each instance every period
+// counts a missed deadline for every period a matched writer stays silent, and a writer that
+// promised a sample every period counts its own; a write starts the count over, and an instance
+// that is disposed or without writers expects nothing.
+
+fn deadline_qos() -> blood_dds.Qos {
+    blood_dds.Qos.with_deadline(ok_q(move blood_dds.Qos.with_depth(blood_dds.Qos.reliable(), 8)), one_second())
+}
+
+fn status_of(move r: Result<blood_dds.StatusCount, str>) -> blood_dds.StatusCount {
+    match r {
+        .Ok(s) => s,
+        .Err(m) => {
+            assert m == ""
+            blood_dds.StatusCount { total_count: 0, total_count_change: 0, last_instance_handle: .None }
+        },
+    }
+}
+
+fn requested(mut l: Lab) -> blood_dds.StatusCount {
+    status_of(move blood_dds.Participant.requested_deadline_missed(mut l.b, l.r))
+}
+
+fn offered(mut l: Lab) -> blood_dds.StatusCount {
+    status_of(move blood_dds.Participant.offered_deadline_missed(mut l.a, l.w))
+}
+
+fn requested_now(l: Lab) -> blood_dds.StatusCount {
+    l.b.endpoints[reader_index(l)].statuses.requested_deadline_missed
+}
+
+fn offered_now(l: Lab) -> blood_dds.StatusCount {
+    l.a.endpoints[writer_index(l)].statuses.offered_deadline_missed
+}
+
+test "a reader expecting a sample every second counts a missed deadline for each period a matched writer stays silent, and the writer its own; a write starts the count over" {
+    let l = discovered(deadline_qos())
+    let t0 = l.net.now_ns
+    send_all(mut l.net, 1, a_write(mut l, 1))
+    pump(mut l)
+    // Nothing is expected before the first period ends.
+    fire(mut l, t0 + one_second() - 1)
+    pump(mut l)
+    assert requested_now(l).total_count == 0 && offered_now(l).total_count == 0
+    // One period of silence: one miss on each side, with the change since the status was read.
+    fire(mut l, t0 + one_second())
+    pump(mut l)
+    let s = requested(mut l)
+    assert s.total_count == 1 && s.total_count_change == 1 && s.last_instance_handle is .None
+    let w = offered(mut l)
+    assert w.total_count == 1 && w.total_count_change == 1
+    // Reading the status resets its change, not its total.
+    let s = requested(mut l)
+    assert s.total_count == 1 && s.total_count_change == 0
+    // Two more periods at once: two more misses.
+    fire(mut l, t0 + 3 * one_second())
+    pump(mut l)
+    let s = requested_now(l)
+    assert s.total_count == 3
+    let w = offered_now(l)
+    assert w.total_count == 3
+    // A write starts the period over: nothing until a second after it.
+    send_all(mut l.net, 1, a_write(mut l, 2))
+    pump(mut l)
+    fire(mut l, t0 + 3 * one_second() + 500000000)
+    pump(mut l)
+    assert requested_now(l).total_count == 3 && offered_now(l).total_count == 3
+    fire(mut l, t0 + 4 * one_second() + 500000000)
+    pump(mut l)
+    assert requested_now(l).total_count == 4 && offered_now(l).total_count == 4
+    // A writer without a deadline misses none.
+    let plain = discovered(blood_dds.Qos.reliable())
+    fire(mut l, t0 + 10 * one_second())
+    assert offered_now(plain).total_count == 0 && requested_now(plain).total_count == 0
+    // The statuses are the readers' and the writers' alone.
+    assert blood_dds.Participant.requested_deadline_missed(mut l.a, l.w) is .Err(_)
+    assert blood_dds.Participant.offered_deadline_missed(mut l.b, l.r) is .Err(_)
+}
+
+test "with keys the deadline is per instance: an instance written again expects again, one let go is missed alone, and one disposed expects nothing" {
+    let l = keyed_discovered(deadline_qos())
+    let t0 = l.net.now_ns
+    send_all(mut l.net, 1, a_write_keyed(mut l, 7, 1))
+    send_all(mut l.net, 1, a_write_keyed(mut l, 8, 1))
+    pump(mut l)
+    // A period of silence: both instances, on both sides.
+    fire(mut l, t0 + one_second())
+    pump(mut l)
+    let s = requested_now(l)
+    assert s.total_count == 2
+    assert blood_dds.same_hash(handle_of(s), ty_hash(8))
+    assert offered_now(l).total_count == 2
+    // Instance 7 is written again and instance 8 disposed, at t0 + 1 s: 7 expects again at
+    // t0 + 2 s, 8 never again.
+    send_all(mut l.net, 1, a_write_keyed(mut l, 7, 2))
+    send_all(mut l.net, 1, ok_sends(move l.a.dispose(l.w, ty_hash(8), ty_key(8))))
+    pump(mut l)
+    fire(mut l, t0 + 2 * one_second() - 1)
+    pump(mut l)
+    assert requested_now(l).total_count == 2 && offered_now(l).total_count == 2
+    // A second after the write, 7 is missed once more — and it is the instance the status names.
+    fire(mut l, t0 + 2 * one_second())
+    pump(mut l)
+    let s = requested_now(l)
+    assert s.total_count == 3 && blood_dds.same_hash(handle_of(s), ty_hash(7))
+    let w = offered_now(l)
+    assert w.total_count == 3 && blood_dds.same_hash(handle_of(w), ty_hash(7))
+    // A write after the miss starts its period over: two periods in one go are two misses.
+    send_all(mut l.net, 1, a_write_keyed(mut l, 7, 3))
+    pump(mut l)
+    fire(mut l, t0 + 4 * one_second())
+    pump(mut l)
+    assert requested_now(l).total_count == 5 && offered_now(l).total_count == 5
+}
+
+/// The instance a status names, as a KeyHash; all zeros when none.
+fn handle_of(s: blood_dds.StatusCount) -> [u8; 16] {
+    match s.last_instance_handle {
+        .Some(h) => h.key_hash,
+        .None => [0u8; 16],
+    }
+}

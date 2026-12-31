@@ -73,6 +73,11 @@ fn send_sample_from(mut p: Participant, i: u64, move padded: Vec<u8>, kind: u8, 
         .None
     }
     p.endpoints[i].last_write_ns = p.now_ns
+    // A writer without keys owes its next write a period from now (§ 2.2.3.7); with keys each
+    // registered instance has its own deadline.
+    if p.endpoints[i].qos.deadline_ns != 0 && !p.endpoints[i].keyed {
+        p.endpoints[i].deadline_at_ns = p.now_ns + p.endpoints[i].qos.deadline_ns
+    }
     if p.endpoints[i].qos.reliable {
         let (sn, actions) = p.endpoints[i].writer.write_keyed_at(padded, kind, key_hash, ts)
         queue_to_each(mut pendings, move actions, reader_locators(p, i), p.endpoints[i].writer)
@@ -163,6 +168,40 @@ pub fn Participant.dispose(mut p: Participant, writer: blood_rtps.Guid, key_hash
     }
     let k = registered_index(p, i, key_hash)
     p.endpoints[i].registered[k].alive = false
+    // A disposed instance is owed nothing.
+    p.endpoints[i].registered[k].deadline_at_ns = 0
+    .Ok(out)
+}
+
+/// The REQUESTED_DEADLINE_MISSED status of `reader` (§ 2.2.3.7): how many deadline periods
+/// passed without a sample of an instance, in total and since the status was last read — which
+/// this does — and the instance missed last. The error names a GUID that is no reader of ours.
+pub fn Participant.requested_deadline_missed(mut p: Participant, reader: blood_rtps.Guid) -> Result<StatusCount, str> {
+    let i = match Participant.endpoint(p, reader) {
+        .Some(i) => i,
+        .None => return .Err("no endpoint with this GUID"),
+    }
+    if p.endpoints[i].is_writer {
+        return .Err("the endpoint is not a reader")
+    }
+    let out = p.endpoints[i].statuses.requested_deadline_missed
+    p.endpoints[i].statuses.requested_deadline_missed = StatusCount.reset(out)
+    .Ok(out)
+}
+
+/// The OFFERED_DEADLINE_MISSED status of `writer` (§ 2.2.3.7): how many deadline periods passed
+/// without it writing an instance, in total and since the status was last read — which this
+/// does — and the instance missed last. The error names a GUID that is no writer of ours.
+pub fn Participant.offered_deadline_missed(mut p: Participant, writer: blood_rtps.Guid) -> Result<StatusCount, str> {
+    let i = match Participant.endpoint(p, writer) {
+        .Some(i) => i,
+        .None => return .Err("no endpoint with this GUID"),
+    }
+    if !p.endpoints[i].is_writer {
+        return .Err("the endpoint is not a writer")
+    }
+    let out = p.endpoints[i].statuses.offered_deadline_missed
+    p.endpoints[i].statuses.offered_deadline_missed = StatusCount.reset(out)
     .Ok(out)
 }
 

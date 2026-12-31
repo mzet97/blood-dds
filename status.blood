@@ -68,16 +68,22 @@ pub fn no_guid() -> blood_rtps.Guid {
     blood_rtps.Guid { prefix: blood_rtps.GuidPrefix.of([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), entity_id: blood_rtps.ENTITYID_UNKNOWN }
 }
 
-/// Counts a change of a status: the total grows, the change grows, and the instance is noted.
-fn StatusCount.bump(mut s: StatusCount, by: u64, handle: Option<InstanceHandle>) {
-    s.total_count += by
-    s.total_count_change += by
-    s.last_instance_handle = handle
+/// A change of a status counted: the total grows, the change grows, and the instance is noted.
+pub fn StatusCount.bumped(s: StatusCount, by: u64, handle: Option<InstanceHandle>) -> StatusCount {
+    StatusCount { total_count: s.total_count + by, total_count_change: s.total_count_change + by, last_instance_handle: handle }
 }
 
-/// The status as it stands, since last read; the change is reset.
-fn StatusCount.read(mut s: StatusCount) -> StatusCount {
-    let out = s
-    s.total_count_change = 0
-    out
+/// The status as it stands, with its change reset — what reading it leaves behind.
+pub fn StatusCount.reset(s: StatusCount) -> StatusCount {
+    StatusCount { total_count: s.total_count, total_count_change: 0, last_instance_handle: s.last_instance_handle }
+}
+
+/// How many periods of `period` nanoseconds passed since `at`, at least one when `now` reached
+/// it, and when the next one ends. Nothing is due before `at`.
+pub fn periods_missed(now: u64, at: u64, period: u64) -> (u64, u64) {
+    if at == 0 || now < at {
+        return (0, at)
+    }
+    let missed = (now - at) / period + 1
+    (missed, at + missed * period)
 }

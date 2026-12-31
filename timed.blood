@@ -20,6 +20,60 @@ fn expire_samples(mut p: Participant) {
     }
 }
 
+/// Counts the deadlines that passed (§ 2.2.3.7): on a reader, per instance — per matched
+/// writer when the type has no key — for every period an instance stayed without a sample; on
+/// a writer, per registered instance, or for the writer itself without keys, for every period it
+/// owed a write and wrote none. Each miss is counted, the instance named, and the deadline
+/// moves on by whole periods.
+fn check_deadlines(mut p: Participant) {
+    for i in 0..p.endpoints.len() {
+        let period = p.endpoints[i].qos.deadline_ns
+        if period != 0 {
+            if p.endpoints[i].is_writer {
+                if p.endpoints[i].keyed {
+                    for k in 0..p.endpoints[i].registered.len() {
+                        let at = p.endpoints[i].registered[k].deadline_at_ns
+                        let (missed, next) = periods_missed(p.now_ns, at, period)
+                        if missed > 0 {
+                            p.endpoints[i].registered[k].deadline_at_ns = next
+                            let handle = InstanceHandle { key_hash: p.endpoints[i].registered[k].key_hash }
+                            p.endpoints[i].statuses.offered_deadline_missed = StatusCount.bumped(p.endpoints[i].statuses.offered_deadline_missed, missed, .Some(handle))
+                        }
+                    }
+                } else {
+                    let at = p.endpoints[i].deadline_at_ns
+                    let (missed, next) = periods_missed(p.now_ns, at, period)
+                    if missed > 0 {
+                        p.endpoints[i].deadline_at_ns = next
+                        p.endpoints[i].statuses.offered_deadline_missed = StatusCount.bumped(p.endpoints[i].statuses.offered_deadline_missed, missed, .None)
+                    }
+                }
+            } else {
+                if p.endpoints[i].keyed {
+                    for k in 0..p.endpoints[i].instances.len() {
+                        let at = p.endpoints[i].instances[k].deadline_at_ns
+                        let (missed, next) = periods_missed(p.now_ns, at, period)
+                        if missed > 0 {
+                            p.endpoints[i].instances[k].deadline_at_ns = next
+                            let handle = InstanceHandle { key_hash: p.endpoints[i].instances[k].key_hash }
+                            p.endpoints[i].statuses.requested_deadline_missed = StatusCount.bumped(p.endpoints[i].statuses.requested_deadline_missed, missed, .Some(handle))
+                        }
+                    }
+                } else {
+                    for k in 0..p.endpoints[i].readers.len() {
+                        let at = p.endpoints[i].readers[k].deadline_at_ns
+                        let (missed, next) = periods_missed(p.now_ns, at, period)
+                        if missed > 0 {
+                            p.endpoints[i].readers[k].deadline_at_ns = next
+                            p.endpoints[i].statuses.requested_deadline_missed = StatusCount.bumped(p.endpoints[i].statuses.requested_deadline_missed, missed, .None)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// The first sequence number that has not expired in the history of writer `i`, and 0 when none
 /// has: the entries are dropped below it.
 fn first_unexpired(p: Participant, i: u64) -> u64 {

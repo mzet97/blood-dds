@@ -159,6 +159,8 @@ fn apply_change(mut p: Participant, i: u64, k: u64, writer: blood_rtps.Guid, kin
         p.endpoints[i].instances[k].written = true
     }
     if dispose || unregister {
+        // A disposed instance, or one without writers, expects nothing (§ 2.2.3.7).
+        arm_deadline(mut p, i, k)
         return
     }
     let reborn = p.endpoints[i].instances[k].disposed || (p.endpoints[i].instances[k].written && p.endpoints[i].instances[k].writers.len() == 0)
@@ -175,6 +177,14 @@ fn apply_change(mut p: Participant, i: u64, k: u64, writer: blood_rtps.Guid, kin
     if !p.endpoints[i].instances[k].writers.contains(writer) {
         p.endpoints[i].instances[k].writers.push(writer)
     }
+    arm_deadline(mut p, i, k)
+}
+
+/// When the reader's DEADLINE expects the next sample of the instance (§ 2.2.3.7): a period from
+/// now while the instance is alive; nothing when it is disposed or without writers.
+fn arm_deadline(mut p: Participant, i: u64, k: u64) {
+    let period = p.endpoints[i].qos.deadline_ns
+    p.endpoints[i].instances[k].deadline_at_ns = if period != 0 && Instance.state(p.endpoints[i].instances[k]) == INSTANCE_ALIVE { p.now_ns + period } else { 0 }
 }
 
 /// An instance nobody writes and that holds no sample is reclaimed (§ 2.2.2.5.1.8): the samples'
@@ -288,6 +298,16 @@ fn accept_sample(mut p: Participant, i: u64, writer: blood_rtps.Guid, sn: u64, m
     }
     p.endpoints[i].queue.push(fresh_sample(writer, sn, payload, kind, key, instance, dgc, nwgc, p.now_ns, expires_at_ns))
     p.stats.samples_received += 1
+    // A reader without keys has no instances: it expects the next sample of the writer a period
+    // from now (§ 2.2.3.7).
+    let period = p.endpoints[i].qos.deadline_ns
+    if period != 0 && !p.endpoints[i].keyed {
+        for k in 0..p.endpoints[i].readers.len() {
+            if p.endpoints[i].readers[k].writer == writer {
+                p.endpoints[i].readers[k].deadline_at_ns = p.now_ns + period
+            }
+        }
+    }
     trim_queue(mut p, i, key)
 }
 
@@ -302,6 +322,9 @@ fn writer_withdrawn(mut p: Participant, i: u64, writer: blood_rtps.Guid) {
             } else {
                 j += 1
             }
+        }
+        if Instance.state(p.endpoints[i].instances[k]) != INSTANCE_ALIVE {
+            p.endpoints[i].instances[k].deadline_at_ns = 0
         }
     }
 }
@@ -432,11 +455,16 @@ fn registered_index(p: Participant, i: u64, key_hash: [u8; 16]) -> u64 {
 /// does not propagate it until the first value is written (§ 8.7.4).
 fn register(mut p: Participant, i: u64, key_hash: [u8; 16], move key: Vec<u8>) {
     let k = registered_index(p, i, key_hash)
+    // The writer's DEADLINE owes the next write of a registered instance a period from now
+    // (§ 2.2.3.7).
+    let period = p.endpoints[i].qos.deadline_ns
+    let deadline_at_ns = if period != 0 { p.now_ns + period } else { 0 }
     if k < p.endpoints[i].registered.len() {
         p.endpoints[i].registered[k].alive = true
+        p.endpoints[i].registered[k].deadline_at_ns = deadline_at_ns
         return
     }
-    p.endpoints[i].registered.push(RegisteredInstance { key_hash, key, alive: true, deadline_at_ns: 0 })
+    p.endpoints[i].registered.push(RegisteredInstance { key_hash, key, alive: true, deadline_at_ns })
 }
 
 /// A writer of a key holder (§ 9.6.4.8, step 4): big-endian CDR with no encapsulation header,
