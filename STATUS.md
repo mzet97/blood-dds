@@ -211,9 +211,25 @@ No M4: nenhum — todas as linhas de `docs/conformance.md` estão em PASS (o Cas
 PARTIAL por ENV-21, ação do dono; a revisão das páginas do blood.so é checagem horária do
 diretório).
 
+## O que foi feito no início do M5
+
+- **blood_idl** (`D:\TI\gitlood-idl`, commit `077a98d`): o lexer do subconjunto IDL 4.2
+  (§ 7.2) — identificadores, inteiros, strings e caracteres com escapes, `::` como um token,
+  comentários e linhas de pré-processador pulados, erros com o offset — e o parser: módulos
+  aninhados, structs com `@key` e `@final/@appendable/@mutable`, enums com valores implícitos
+  (do zero, contando) e explícitos (negativos inclusos), typedefs, strings limitadas
+  (`string<N>`, sem limites = teto do gerador), sequências de um nível (`sequence<t>` e
+  `sequence<t, N>`), nomes qualificados `a::b::Tipo`. Toda recusa nomeia o offset do token
+  ofensor. Portão nos 4 modos verde (10 testes + 2 semeados, 64 sementes). Fuzz semeado
+  achou e corrigiu 4 leituras além do fim no parser.
+
 ## Próximo comando útil
 
-M4-e fechado. Começar o **M5** — `blood_idl` em `D:\TI\gitlood-idl` (lexer/parser do
+M5 continua: o **gerador** em `blood-dds/tools` emitindo `.blood` com `impl TypeSupport` a
+partir da AST do `blood_idl` (nomes Blood válidos, `@derive` fechada, chaves pelo `KeyWriter`),
+depois XCDR2 no `blood_cdr` (DHEADER/EMHEADER; final compatível com XCDR1) e a descoberta de
+tipos por etapas (`PID_TYPE_INFORMATION` mínimo, TypeLookup); comparar com o IDLC do CycloneDDS.
+Tags previstas: `blood-idl` v0.1.0 (publicar+submeter), `blood-cdr` v0.2.0, `blood-dds` v0.4.0. — `blood_idl` em `D:\TI\gitlood-idl` (lexer/parser do
 subconjunto IDL 4.2: module, struct, enum, typedef, primitivos, bounded string, sequence,
 `@key`, `@final/@appendable/@mutable`), o gerador em `blood-dds/tools` emitindo `.blood` com
 `impl TypeSupport`, XCDR2 no `blood_cdr` (DHEADER/EMHEADER; final compatível com XCDR1) e a
