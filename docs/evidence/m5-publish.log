@@ -1,0 +1,30 @@
+# M4 publish — a clean consumer adds the releases from GitHub — 2027-01-02T05:56:56Z
+$ blood pkg lock
+pkg: 4 verified dependencies
+[exit 0]
+      name: "blood_cdr"
+      ref: "refs/tags/v0.1.1"
+      commit: "f8ea2f463566809a5fde30686d2c30b55bc75e97"
+      name: "blood_dds"
+      ref: "refs/tags/v0.3.0"
+      commit: "0789b93fe64a85d79c4339003a98c6392b802d7b"
+      name: "blood_rtps"
+      ref: "refs/tags/v0.4.0"
+      commit: "af20d4ba49a4c76a53691922b428436a3cfffdf6"
+      name: "blood_udp"
+      ref: "refs/tags/v0.2.0"
+      commit: "bebf8b2d53afe1bb0fbb3c584e1e1200b013e0bf"
+$ blood check
+ok: check
+[exit 0]
+$ blood lint
+consumer_check.blood:5:1: advice lint[unmarked_copy] (consumer_check.Reading): `struct` holds only values that copy, and is not declared `@derive(Copy)` | fix: add `@derive(Copy)` if copying is intended; to keep it move-only, use `linear struct` (must be consumed) or list `consumer_check.Reading` under `"affine"` in `blood-lint.json`
+consumer_check.blood:61:1: advice lint[unused_needs] (consumer_check.main): `needs { std.sys.Env }` is never used: no service op, call, closure or layer in `consumer_check.main` reaches it | fix: drop `std.sys.Env` from the `needs` row so callers stop providing it, or allow `unused_needs` in blood-lint.json
+[exit 0]
+$ blood build consumer_check.main -o consumer_check
+ok: built consumer_check.main -> consumer_check
+[exit 0]
+$ ./consumer_check
+consumer_check: keyed sample sensor=3 centi_celsius=205 ALIVE, instance 00000003000000000000000000000000
+OK: the tagged packages lock, check and exchange a keyed sample
+[exit 0]

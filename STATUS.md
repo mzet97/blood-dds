@@ -233,11 +233,34 @@ diretório).
   centi_celsius; };` construída como pacote contra o `blood-dds` v0.3.0 **por tag do GitHub** e
   trocou uma amostra com chave entre dois participantes (`sensor=3 centi_celsius=205 ALIVE`).
 
+## O que foi feito no resto do M5 (até `dfa41b3`)
+
+- **M5-c — XCDR2 no `blood_cdr` v0.2.0** (`d2ab683`): as encapsulações `0x0002`/`0x0003`
+  lidas e escritas; um tipo **final** codifica exatamente como o XCDR1 (§ 7.4.4.1), o que
+  muda é a encapsulação e os cabeçalhos; `write_dheader`/`read_dheader` (§ 7.4.4.3) e
+  `write_emheader`/`read_emheader` (§ 7.4.4.4 — id nos 27 bits baixos, flag de tamanho no
+  bit 28, tamanho inline nos 3 bits altos ou o u32 marcado depois); 20 testes, 4 modos
+  verdes, publicada por tag.
+- **M5-d — descoberta de tipos, o passo mínimo com o bloqueio honesto**: `PID_TYPE_INFORMATION`
+  (0x0075, o id que o CycloneDDS fala — lido do fonte do par no laboratório) conhecido pelo
+  leitor de parâmetros e carregado no `EndpointData` (`blood-rtps` **v0.4.1**). A EMISSÃO está
+  **BLOQUEADA com o erro real**: um TypeInformation nominal fez o CycloneDDS recusar o
+  anúncio inteiro ("invalid parameter list: pid 75 invalid" no trace do L1) e o casamento
+  parou; o payload real exige a codificação XCDR2 do TypeObject (XTypes 1.3 § 7.2.4), cujo
+  texto normativo não está no laboratório. Condição que libera: o dono traz o PDF formal da
+  XTypes 1.3 (ação do dono, como os OMG anteriores). O caso L1 foi re-executado após a
+  retirada da emissão: publisher exit 0, subscriber exit 0, `OK: 5 alive samples…`.
+- **Publicação (PUB-05 em PASS)**: `blood-idl` **v0.1.0** (repositório público novo + tag),
+  `blood-cdr` **v0.2.0**, `blood-dds` **v0.4.0**; o consumidor limpo por tag trava (5
+  dependências verificadas), constrói e troca a amostra com chave
+  (`docs/evidence/m5-publish.log`). Submissões no blood.so: pendência do dono (as páginas
+  existentes continuam no ar).
+
 ## Próximo comando útil
 
-M5 continua: XCDR2 no `blood_cdr` (DHEADER/EMHEADER; final compatível com XCDR1) e a descoberta
-de tipos por etapas (`PID_TYPE_INFORMATION` mínimo, TypeLookup); comparar o gerador com o IDLC
-do CycloneDDS. Tags previstas: `blood-cdr` v0.2.0, `blood-dds` v0.4.0. — `blood_idl` em `D:\TI\gitlood-idl` (lexer/parser do
+Fechar o M5 na documentação (`docs/conformance.md` com as linhas TYPE-01 PARTIAL e IDL-01
+PASS) e partir para o **M6** — medições (bench), o segundo host, a portabilidade Windows, o
+Fast DDS como observador e a troca de `.Path` por `blood pkg add`. — `blood_idl` em `D:\TI\gitlood-idl` (lexer/parser do
 subconjunto IDL 4.2: module, struct, enum, typedef, primitivos, bounded string, sequence,
 `@key`, `@final/@appendable/@mutable`), o gerador em `blood-dds/tools` emitindo `.blood` com
 `impl TypeSupport`, XCDR2 no `blood_cdr` (DHEADER/EMHEADER; final compatível com XCDR1) e a
