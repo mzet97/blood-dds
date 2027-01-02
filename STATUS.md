@@ -1,5 +1,32 @@
 # STATUS
 
+Estado do BloodDDS em 2027-01-02, 4h00 (horário de Brasília). Este arquivo é o primeiro a ser
+lido ao retomar: ele diz o que está verificado, o que mudou, o que falhou de forma reproduzível,
+o que falta testar e qual é o próximo comando útil.
+
+## Último marco verificado
+
+**M4 — chaves e estados de instância, políticas temporizadas (Deadline, Liveliness, Lifespan),
+condições, WaitSet e listeners.** Portão de comando verde nos quatro pacotes e em seus
+`examples/`: `blood check` ok, `blood lint` 0 achados, `blood test` em dev, `--seeds 0:64`,
+`--engine native` e `--release` (`blood_cdr` 18 testes, `blood_udp` 14, `blood_rtps` 78,
+`blood_dds` 84). O Ciclo de vida com chave contra o CycloneDDS 0.11 nos dois sentidos: **G'**
+Blood→Blood, **L1** escritor Blood → leitor CycloneDDS (a renascida da instância 2 chega com
+`disposed_generation_count` 1 — a prova de que o dispose virou estado no par) e **L2** escritor
+CycloneDDS → leitor Blood (o leitor vê o dispose, a renascida, o dispose e o unregister da 3 —
+dispose domina: NOT_ALIVE_DISPOSED permanece — e o marcador). O trace mais fino do CycloneDDS no
+L1 registra o conjunto de endpoints embutidos do participante Blood (`bes c3f`, os do Writer
+Liveliness Protocol inclusos), a liveliness que os dois lados anunciam e **nenhuma escrita
+descartada**. Duas correções normativas vieram do caso: `PID_STATUS_INFO` como o u32 de quatro
+octetos da § 9.6.4.9 (um octeto era ilegível ao CycloneDDS, que descartava todo dispose como
+"write without proper payload") e a fração de `Duration_t` arredondada ao nanosegundo (com
+truncamento, escritor e leitor com o mesmo DEADLINE se recusavam em sockets reais). Evidências:
+`docs/evidence/m4-*.log` (gate, lab, build, case-g, case-l1, case-l2, trace, audit).
+
+Publicação: `blood-rtps` **v0.4.0** (`af20d4b`) e `blood-dds` **v0.3.0** — tag local criada; o
+empurrão ao GitHub, o consumidor limpo por tag e o formulário do blood.so são o que falta no
+M4-e (`run-m4.sh publish`).
+
 Estado do BloodDDS em 2026-12-30, 19h30 (horário de Brasília). Este arquivo é o primeiro a ser
 lido ao retomar: ele diz o que está verificado, o que mudou, o que falhou de forma reproduzível,
 o que falta testar e qual é o próximo comando útil.
@@ -26,7 +53,7 @@ fragmentos (`docs/evidence/m3-publish.log`); os dois aparecem como "already list
 do blood.so. Critério de avanço atendido, com uma pendência declarada herdada do M2: a captura
 independente do Caso D (ENV-21). Evidências: `docs/evidence/m3-*.log`.
 
-## O que foi feito neste trecho (de `a0ba5d4` até o fechamento do M3)
+## O que foi feito no trecho anterior (fechamento do M3)
 
 - **Fio e transições no `blood-rtps` (v0.3.0)**: `DATA_FRAG`/`HEARTBEAT_FRAG`/`NACK_FRAG` e
   `FragmentNumberSet` no fio (§§ 9.4.5.5/.8/.14, 8.3.5.7) com a validade de cada tabela;
@@ -141,17 +168,47 @@ ordem de chegada entre sockets nem em rajada dentro de um mesmo socket (ENV-18, 
 - Multicast entre hosts no WSL2 (modo espelhado): não verificado; vai para o M6.
 - Segundo host (servidor): o dono informa IP e SO quando o M6 começar.
 
+## O que foi feito no trecho do M4 (de `50405f4` até `3e39491`)
+
+- **M4-b2 tipado**: `Sample<T>`/`SampleInfo`, `TypeSupport` com chave (`KeyWriter`,
+  `is_keyed/key/from_key`), `register_instance`, `lookup_instance`, `get_key_value`, `dispose`,
+  `unregister_instance` — em sockets reais entre dois processos.
+- **M4-c no `blood_dds`**: as três políticas temporizadas com comportamento observável e testes
+  em relógio virtual e em sockets reais — **Deadline** por instância e por endpoint
+  (REQUESTED/OFFERED_DEADLINE_MISSED legíveis), **Liveliness** com lease por leitor, renovação
+  por dados/HEARTBEAT com flag L (§ 8.7.2.2.3) e ParticipantMessageData, **WLP completo**
+  (§ 8.4.13: automático a 4/5 do menor lease, manual após write/assert a no mínimo 1/3,
+  `bes c3f` no anúncio, dispose do PMD retira o participante) e **Lifespan** com INFO_TS no DATA
+  e no primeiro fragmento; as políticas no SEDP e na compatibilidade (INCOMPATIBLE_QOS nomeia a
+  política); `Participant.timer_due` para o adaptador nunca dormir além do próximo timer.
+- **M4-d**: `StatusKind`, SUBSCRIPTION/PUBLICATION_MATCHED e DATA_AVAILABLE; `WaitSet`
+  (Guard/Status/ReadCondition por máscaras), `fired` puro e `DomainParticipant.wait`;
+  `read_w_condition`/`take_w_condition`; o listener de § 2.2.4.3 como `fn` sem captura que
+  responde um código contado em `stats.listener_acks`, com `poll_events` para quem não tem
+  listener.
+- **Correções achadas pelo caso L**: `PID_STATUS_INFO` de quatro octetos (§ 9.6.4.9; um octeto
+  era invisível ao CycloneDDS — todo dispose virava "write without proper payload") e a fração
+  de `Duration_t` arredondada (truncamento recusava escritor e leitor com o mesmo DEADLINE).
+- **Evidências**: `docs/evidence/m4-*.log` (gate, lab, build, case-g, case-l1, case-l2, trace,
+  audit) e `docs/conformance.md` com 19 linhas novas (KEY-01…PUB-04).
+
+## Falhas reproduzíveis (histórico do M4, já corrigidas)
+
+- **FIX-01**: `PID_STATUS_INFO` de um octeto — o trace do CycloneDDS registrava 3 escritas
+  descartadas no L1; depois do fix, 0 e `disposed_generation_count` 1 na renascida.
+- **FIX-02**: truncamento da fração de `Duration_t` — o teste tipado de DEADLINE falhava 4/4
+  suítes em sockets reais; depois do arredondamento, verde em todas.
+- **Flaky de casamento sob carga**: `wait_for_writer` de 5 s pode ser curto com a máquina
+  carregada; os testes tipados fazem uma segunda tentativa antes de falhar.
+
 ## Testes restantes
 
-No M3: nenhum além da captura do Caso D (bloqueada). Nenhuma linha de `docs/conformance.md` está em
-FAIL; D está em PARTIAL por ENV-21; PUB-01/02/03 estão em PASS com a revisão das páginas do blood.so
-pendente da checagem horária do site.
+No M4: o `publish` do `run-m4.sh` (precisa das tags empurradas ao GitHub). Nenhuma linha de
+`docs/conformance.md` está em FAIL; o Caso D do M2 continua PARTIAL por ENV-21 (ação do dono).
 
 ## Próximo comando útil
 
-Começar o **M4** — chaves e instâncias (`PID_KEY_HASH`, CDR da chave + `std.crypto.md5` quando
-maior que 16 octetos), registro, dispose/unregister pela API tipada (`PID_STATUS_INFO`), estados,
-`Deadline`, `Liveliness`, `Lifespan`, `StatusCondition`/`ReadCondition`, `WaitSet`, listeners — por
-TDD em `cd /mnt/d/TI/git/blood-rtps && blood test`, com as dependências do `blood_dds` de volta às
-fontes locais `file://` para o desenvolvimento (edição dos dois `package.blood` + `blood pkg lock`),
-e a tag seguinte prevista: `blood-dds` v0.3.0.
+Fechar o **M4-e**: empurrar `blood-rtps` v0.4.0 e `blood-dds` v0.3.0 ao GitHub (git pelo lado
+Windows), rodar `bash docs/evidence/run-m4.sh publish` (consumidor limpo por tag), conferir as
+páginas do blood.so, e começar o **M5** — `blood_idl` (lexer/parser do subconjunto IDL 4.2),
+gerador em `blood-dds/tools`, XCDR2 no `blood_cdr`, descoberta de tipos por etapas.
