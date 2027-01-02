@@ -230,9 +230,66 @@ PKG
   cat > consumer_check.blood <<'CHK'
 namespace consumer_check
 
-fn main() -> u8 needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Env } {
+// The published blood_dds 0.3.0 over blood_rtps 0.4.0, added from GitHub by tag: a keyed type,
+// two participants on the loopback, a sample written and taken with its instance state.
+pub struct Reading {
+    pub sensor: i32
+    pub centi_celsius: i32
+}
+
+impl blood_dds.TypeSupport for Reading {
+    fn type_name() -> str {
+        "Reading"
+    }
+    fn encode(value: Reading) -> Result<Vec<u8>, str> {
+        let w = blood_cdr.Writer.new(.LittleEndian)
+        w.write_i32(value.sensor)
+        w.write_i32(value.centi_celsius)
+        .Ok(w.into_vec())
+    }
+    fn decode(bytes: Vec<u8>) -> Result<Reading, str> {
+        let parsed: Result<Reading, blood_cdr.Error> = try {
+            let r = blood_cdr.Reader.new(bytes)?
+            let sensor = r.read_i32()?
+            let centi_celsius = r.read_i32()?
+            Reading { sensor, centi_celsius }
+        }
+        match parsed {
+            .Ok(v) => .Ok(v),
+            .Err(e) => .Err("$e"),
+        }
+    }
+    fn is_keyed() -> bool {
+        true
+    }
+    fn key(value: Reading) -> Result<Vec<u8>, str> {
+        let w = blood_dds.KeyWriter.new()
+        blood_dds.KeyWriter.write_i32(mut w, value.sensor)
+        .Ok(blood_dds.KeyWriter.into_vec(move w))
+    }
+    fn from_key(bytes: Vec<u8>) -> Result<Reading, str> {
+        let parsed: Result<Reading, blood_cdr.Error> = try {
+            let r = blood_cdr.Reader.new(bytes)?
+            let sensor = r.read_i32()?
+            Reading { sensor, centi_celsius: 0 }
+        }
+        match parsed {
+            .Ok(v) => .Ok(v),
+            .Err(e) => .Err("$e"),
+        }
+    }
+}
+
+fn open(index: u32) -> Result<blood_dds.DomainParticipant, str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    // Distinct indexes and a fast announcement period, as the M3 consumer does: two
+    // participants of one process find each other on the loopback within the first seconds.
+    let opts = blood_dds.Options { domain: 0, address: std.sys.Ipv4Addr.LOCALHOST, first_index: index, lease_s: 20, announce_every_ns: 100000000, heartbeat_every_ns: 200000000, response_delay_ns: blood_rtps.HEARTBEAT_RESPONSE_DELAY_NS, listener: .None }
     let no_peers: Vec<blood_rtps.Locator> = []
-    let a = match blood_dds.DomainParticipant.open(blood_dds.Options.defaults(), move no_peers) {
+    blood_dds.DomainParticipant.open(opts, move no_peers)
+}
+
+fn main() -> u8 needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Env } {
+    let a = match open(30) {
         .Ok(p) => p,
         .Err(m) => {
             std.sys.Stdio.eprintln("consumer_check: $m")
@@ -240,8 +297,73 @@ fn main() -> u8 needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio,
         },
     }
     defer blood_dds.DomainParticipant.close(move a)
-    std.sys.Stdio.println("consumer_check: participant of domain ${a.core.config.domain} on blood_dds 0.3.0 over blood_rtps 0.4.0")
-    0u8
+    let b = match open(31) {
+        .Ok(p) => p,
+        .Err(m) => {
+            std.sys.Stdio.eprintln("consumer_check: $m")
+            return 1u8
+        },
+    }
+    defer blood_dds.DomainParticipant.close(move b)
+    a.core.peers.push(b.core.metatraffic)
+    b.core.peers.push(a.core.metatraffic)
+    let qos = blood_dds.Qos.reliable()
+    let writer = match blood_dds.DomainParticipant.create_writer<Reading>(mut a, move blood_dds.Topic.new<Reading>(move "consumer-keyed"), qos) {
+        .Ok(w) => w,
+        .Err(m) => {
+            std.sys.Stdio.eprintln("consumer_check: $m")
+            return 1u8
+        },
+    }
+    let reader = match blood_dds.DomainParticipant.create_reader<Reading>(mut b, move blood_dds.Topic.new<Reading>(move "consumer-keyed"), qos) {
+        .Ok(r) => r,
+        .Err(m) => {
+            std.sys.Stdio.eprintln("consumer_check: $m")
+            return 1u8
+        },
+    }
+    let rounds: u64 = 0
+    let done = false
+    while !done && rounds < 200 {
+        rounds += 1
+        // Both participants pump: b's announcements go out on its own timers.
+        match b.poll(.Some(20_000_000)) {
+            .Ok(_) => (),
+            .Err(m) => std.sys.Stdio.eprintln("consumer_check: poll: $m"),
+        }
+        if blood_dds.DomainParticipant.wait_for_writer(mut a, writer, 100000000) {
+            match blood_dds.DomainParticipant.write<Reading>(mut a, writer, Reading { sensor: 3, centi_celsius: 205 }) {
+                .Ok(_) => (),
+                .Err(m) => std.sys.Stdio.eprintln("consumer_check: write: $m"),
+            }
+            match blood_dds.DomainParticipant.take<Reading>(mut b, reader) {
+                .Ok(samples) => {
+                    for s in samples {
+                        match s.data {
+                            .Some(v) => {
+                                if v.sensor == 3 && v.centi_celsius == 205 && s.info.instance_state == blood_dds.InstanceStateKind.ALIVE {
+                                    std.sys.Stdio.eprintln("consumer_check: keyed sample sensor=3 centi_celsius=205 ALIVE, instance ${blood_rtps.hex_text(match s.info.instance_handle {
+                                        .Some(h) => h.key_hash,
+                                        .None => [0u8; 16],
+                                    })}")
+                                    done = true
+                                }
+                            },
+                            .None => (),
+                        }
+                    }
+                },
+                .Err(m) => std.sys.Stdio.eprintln("consumer_check: take: $m"),
+            }
+        }
+    }
+    if done {
+        std.sys.Stdio.eprintln("OK: the tagged packages lock, check and exchange a keyed sample")
+        0u8
+    } else {
+        std.sys.Stdio.eprintln("consumer_check: no keyed sample in 20 s")
+        1u8
+    }
 }
 CHK
   cat > package.blood <<'PKG'
@@ -250,11 +372,17 @@ Package {
     version: "0.1.0"
     entry: "consumer_check.main"
     deps: [
-        Dep { name: "blood_dds", source: .Git { url: "https://github.com/mzet97/blood-dds", tag: "v0.3.0" }, caps: [.Net, .Clock] }
+        Dep { name: "blood_udp", source: .Git { url: "https://github.com/mzet97/blood-udp", tag: "v0.2.0" }, caps: [.Clock, .Net] }
+        Dep { name: "blood_dds", source: .Git { url: "https://github.com/mzet97/blood-dds", tag: "v0.3.0" }, caps: [.Clock, .Net] }
+        Dep { name: "blood_rtps", source: .Git { url: "https://github.com/mzet97/blood-rtps", tag: "v0.4.0" } }
+        Dep { name: "blood_cdr", source: .Git { url: "https://github.com/mzet97/blood-cdr", tag: "v0.1.1" } }
     ]
 }
 PKG
+  run blood pkg lock
+  grep -E "name:|ref:|commit:" package.lock | head -16
   run blood check
+  run blood lint
   run blood build consumer_check.main -o consumer_check
   run ./consumer_check
 }
