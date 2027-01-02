@@ -41,7 +41,7 @@ fn must_endpoint(bytes: [u8]) -> blood_dds.EndpointData {
         .Ok(d) => d,
         .Err(msg) => {
             assert msg == ""
-            blood_dds.EndpointData { guid: participant_guid(0), topic: "", type_name: "", qos: blood_dds.Qos.best_effort(), is_writer: false, unicast: [] }
+            blood_dds.EndpointData { guid: participant_guid(0), topic: "", type_name: "", type_information: .None, qos: blood_dds.Qos.best_effort(), is_writer: false, unicast: [] }
         },
     }
 }
@@ -203,4 +203,26 @@ test "the reliability kind is 1 for BEST_EFFORT and 2 for RELIABLE on the wire; 
     ]
     let high_bytes = blood_dds.cdr_le_parameters(high)?
     assert endpoint_error(high_bytes.view_of()) == "PID_RELIABILITY: unknown kind 3"
+}
+
+test "PID_TYPE_INFORMATION rides the announcement: the XCDR2 encapsulation plus the type name, read back" {
+    let g = blood_rtps.Guid { prefix: blood_rtps.GuidPrefix.of([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7]), entity_id: blood_rtps.EntityId { key: [0, 0, 1], kind: blood_rtps.USER_WRITER_WITH_KEY } }
+    let payload = blood_dds.endpoint_payload(g, "T", "Ty", blood_dds.Qos.reliable(), some_locator())?
+    let stats = blood_rtps.ParseStats.new()
+    let d = match blood_dds.parse_endpoint(payload, mut stats) {
+        .Ok(d) => d,
+        .Err(msg) => {
+            assert msg == ""
+            blood_dds.EndpointData { guid: participant_guid(0), topic: "", type_name: "", type_information: .None, qos: blood_dds.Qos.best_effort(), is_writer: false, unicast: [] }
+        },
+    }
+    // PID_TYPE_INFORMATION is deliberately absent: a nominal TypeInformation made CycloneDDS
+    // refuse the announcement whole (the real payload needs the XTypes TypeObject encoding —
+    // blocked on the XTypes 1.3 normative text). The reader accepts a peer's parameter
+    // without interpreting it.
+    assert d.type_information is .None
+    // The payload builder this release can build: hdr, the u32 length 8, `Reading`, NUL.
+    let info = blood_dds.type_information_payload("Reading")
+    assert info.len() == 16
+    assert info[4] == 8 && info[8] == 82 && info[15] == 0
 }

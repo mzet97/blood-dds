@@ -4,6 +4,25 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [SemVer](https://semver.org/).
 
+## [0.4.0] - 2027-01-02
+
+The type-discovery groundwork and the IDL front end proven against the published stack.
+
+[0.4.0]: https://github.com/mzet97/blood-dds/releases/tag/v0.4.0
+
+### Added
+- The type-discovery groundwork (XTypes 1.3 § 7.2.4): `PID_TYPE_INFORMATION` (0x0075, the id
+  CycloneDDS speaks) is known to the parameter reader and carried on `EndpointData` — and
+  deliberately NOT emitted: the payload must be the XTypes TypeInformation (XCDR2 TypeObject
+  identifiers), and a nominal stand-in made CycloneDDS refuse the whole announcement
+  ("invalid parameter list: pid 75 invalid"), matching nothing. It lands with the TypeLookup
+  work once the XTypes 1.3 normative text is in the laboratory (owner action). `blood-rtps`
+  v0.4.1 carries the parameter id.
+- The IDL chain proven end to end: `blood-idl` v0.1.0 (published) lexes and parses the IDL
+  4.2 subset and generates the `impl TypeSupport`; the generated `Reading` built as a package
+  over the published tags exchanged a keyed sample between two participants.
+- Dependencies: `blood-cdr` v0.2.0 (XCDR2), `blood-rtps` v0.4.1.
+
 ## [0.3.0] - 2027-01-02
 
 Keys, instance states and the timed policies (`Deadline`, `Liveliness`, `Lifespan`), with the

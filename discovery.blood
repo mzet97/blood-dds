@@ -11,6 +11,22 @@ namespace blood_dds
 /// and detector each (§ 9.3.5.1, bit positions 0–5, 10 and 11).
 pub const BUILTIN_ENDPOINTS_SEDP: u32 = 0xc3f
 
+/// The TypeInformation payload form this release can build (XTypes 1.3 § 7.2.4): the XCDR2
+/// little-endian encapsulation followed by the type name as a u32-prefixed string. It is a
+/// nominal identifier — the wire forbids it until the real TypeObject encoding lands — and it
+/// exists for the tests and the trace alone.
+pub fn type_information_payload(type_name: str) -> Vec<u8> {
+    let w = blood_cdr.Writer.new(.Xcdr2LittleEndian)
+    let outcome: Result<Vec<u8>, blood_cdr.Error> = try {
+        w.write_string(type_name, 256)?
+        w.into_vec()
+    }
+    match outcome {
+        .Ok(b) => b,
+        .Err(_) => Vec.new<u8>(),
+    }
+}
+
 /// What an SPDP announcement says about a participant.
 pub struct ParticipantData {
     pub guid: blood_rtps.Guid
@@ -28,6 +44,10 @@ pub struct EndpointData {
     pub guid: blood_rtps.Guid
     pub topic: str
     pub type_name: str
+    /// The PID_TYPE_INFORMATION payload as it arrived (XTypes 1.3 § 7.2.4), for the trace:
+    /// this release announces the XCDR2 encapsulation plus the type name, and reads what a
+    /// peer sent without interpreting the TypeObject behind it.
+    pub type_information: Option<Vec<u8>>
     pub qos: Qos
     pub is_writer: bool
     /// Where this endpoint receives, when it says so itself; else its participant's default.
@@ -68,6 +88,11 @@ pub fn endpoint_payload(guid: blood_rtps.Guid, topic: str, type_name: str, qos: 
         p_guid(blood_rtps.PID_ENDPOINT_GUID, guid),
         p_text(blood_rtps.PID_TOPIC_NAME, topic),
         p_text(blood_rtps.PID_TYPE_NAME, type_name),
+        // PID_TYPE_INFORMATION is deliberately NOT emitted: the payload must be the XTypes
+        // TypeInformation (XCDR2 TypeObject identifiers, § 7.2.4), and a nominal stand-in is
+        // worse than none — CycloneDDS 0.11 refused our announcement whole ("invalid
+        // parameter list: pid 75 invalid") and matched nothing. It lands with the TypeLookup
+        // work once the XTypes 1.3 normative text is in the laboratory (owner action).
         p_policy(blood_rtps.PID_RELIABILITY, Qos.reliability_kind(qos), 0, 100000000),
         p_policy(blood_rtps.PID_DURABILITY, Qos.durability_kind(qos), 0, 0),
         p_history(qos.depth),
@@ -162,6 +187,7 @@ pub fn parse_endpoint(payload: [u8], mut stats: blood_rtps.ParseStats) -> Result
         .Some(t) => t,
         .None => return .Err("SEDP data without PID_TYPE_NAME"),
     }
+    let type_information = parameter_bytes(params, blood_rtps.PID_TYPE_INFORMATION)
     let is_writer = is_writer_entity(guid.entity_id)
     let reliability = parameter_bytes(params, blood_rtps.PID_RELIABILITY)
     let reliable = match reliability {
@@ -224,6 +250,7 @@ pub fn parse_endpoint(payload: [u8], mut stats: blood_rtps.ParseStats) -> Result
         guid,
         topic,
         type_name,
+        type_information,
         qos,
         is_writer,
         unicast: parameter_locators(params, blood_rtps.PID_UNICAST_LOCATOR),

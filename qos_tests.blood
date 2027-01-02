@@ -54,7 +54,7 @@ fn parsed(payload: Vec<u8>) -> blood_dds.EndpointData {
         .Ok(d) => d,
         .Err(m) => {
             assert m == ""
-            blood_dds.EndpointData { guid: blood_dds.no_guid(), topic: "", type_name: "", qos: blood_dds.Qos.reliable(), is_writer: false, unicast: [] }
+            blood_dds.EndpointData { guid: blood_dds.no_guid(), topic: "", type_name: "", type_information: .None, qos: blood_dds.Qos.reliable(), is_writer: false, unicast: [] }
         },
     }
 }
