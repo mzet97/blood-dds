@@ -223,13 +223,21 @@ diretório).
   ofensor. Portão nos 4 modos verde (10 testes + 2 semeados, 64 sementes). Fuzz semeado
   achou e corrigiu 4 leituras além do fim no parser.
 
+- **M5-b — o gerador** (`gen.blood` no blood_idl, commit `92b875f`): da AST ao código Blood —
+  structs com o `@derive` decidido pelo tipo dos membros, o `impl TypeSupport` completo
+  (encoder e decoder por `blood_cdr` na ordem de declaração, strings limitadas com o teto
+  delas, sequências como u32 de contagem + elementos), a chave por `KeyWriter` sobre os
+  membros `@key` em ordem, enums com os valores de fio da IDL, módulos aninhados dobrados no
+  namespace, typedefs como apelidos nos pontos de uso. 16 testes do gerador verdes.
+  **Prova ponta a ponta**: `Reading` gerada de `struct Reading { @key long sensor; long
+  centi_celsius; };` construída como pacote contra o `blood-dds` v0.3.0 **por tag do GitHub** e
+  trocou uma amostra com chave entre dois participantes (`sensor=3 centi_celsius=205 ALIVE`).
+
 ## Próximo comando útil
 
-M5 continua: o **gerador** em `blood-dds/tools` emitindo `.blood` com `impl TypeSupport` a
-partir da AST do `blood_idl` (nomes Blood válidos, `@derive` fechada, chaves pelo `KeyWriter`),
-depois XCDR2 no `blood_cdr` (DHEADER/EMHEADER; final compatível com XCDR1) e a descoberta de
-tipos por etapas (`PID_TYPE_INFORMATION` mínimo, TypeLookup); comparar com o IDLC do CycloneDDS.
-Tags previstas: `blood-idl` v0.1.0 (publicar+submeter), `blood-cdr` v0.2.0, `blood-dds` v0.4.0. — `blood_idl` em `D:\TI\gitlood-idl` (lexer/parser do
+M5 continua: XCDR2 no `blood_cdr` (DHEADER/EMHEADER; final compatível com XCDR1) e a descoberta
+de tipos por etapas (`PID_TYPE_INFORMATION` mínimo, TypeLookup); comparar o gerador com o IDLC
+do CycloneDDS. Tags previstas: `blood-cdr` v0.2.0, `blood-dds` v0.4.0. — `blood_idl` em `D:\TI\gitlood-idl` (lexer/parser do
 subconjunto IDL 4.2: module, struct, enum, typedef, primitivos, bounded string, sequence,
 `@key`, `@final/@appendable/@mutable`), o gerador em `blood-dds/tools` emitindo `.blood` com
 `impl TypeSupport`, XCDR2 no `blood_cdr` (DHEADER/EMHEADER; final compatível com XCDR1) e a
