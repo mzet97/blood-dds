@@ -69,6 +69,41 @@ does not decode); and 4 in `examples/types.blood`.
 
 What does not exist yet: keys and instances, conditions, multicast discovery, IDL, XCDR2.
 
+## Decisions in force from M4
+
+- **The policies live in the entity tables.** A reader's matched writer carries its liveliness
+  kind, lease and lease end; an endpoint carries its deadline (`deadline_at_ns`, per registered
+  instance when keyed) and its statuses. The participant carries the Writer Liveliness
+  Protocol's schedule: the sequence number of its ParticipantMessageData, when the automatic
+  kind is next due, whether a write or an assert called for the manual kind and when that last
+  went.
+- **The Writer Liveliness Protocol is one sample, best effort.** The participant asserts for its
+  AUTOMATIC writers every four fifths of the smallest lease among them, and for its
+  MANUAL_BY_PARTICIPANT writers no sooner than a third of the smallest lease after a write or an
+  assert (§ 8.4.13.5). One ParticipantMessageData is one sequence number sent to every known
+  participant's metatraffic locators; a lost one is not repaired — the next comes within the
+  lease. A MANUAL_BY_TOPIC writer asserts itself with a final HEARTBEAT carrying the liveliness
+  flag (§ 8.7.2.2.3).
+- **A writer owes its first assert within a lease of its creation.** `lease_until_ns` starts at
+  the creation for every MANUAL writer with a finite lease; a write, a dispose, an unregister or
+  an assert restarts it — for every MANUAL_BY_PARTICIPANT writer of the participant at once.
+- **Statuses are counters with changes; reading resets the change.** `StatusCount.bumped` and
+  `StatusCount.reset` are the only ways the counts move. `liveliness_changed` counts the writers
+  alive and not; the matched status counts the matches; `data_changed` is DATA_AVAILABLE's
+  ChangedStatusFlag. The listener consumes the changes before the WaitSet sees them (§ 2.2.4.6:
+  one mechanism per status); without a listener the changes stand for the accessors, the
+  WaitSet and `poll_events`.
+- **A condition is a question, not an object with identity.** `WaitSet.attach_*` returns the
+  index that names the condition in the WaitSet's list — a stored `fn` captures nothing, so a
+  condition holds no closure. `WaitSet.fired` is pure; the adapter pumps between two looks.
+- **The listener answers a code.** `fn(ListenerEvent) -> u64`, told after each poll; the
+  participant adds the answers up in `stats.listener_acks`. It cannot read the participant —
+  that is what `poll_events` and the WaitSet are for.
+- **`Duration_t` fractions round to the nearest nanosecond on read** (FIX-02): a policy that
+  travels the wire and comes back is the value it was written from.
+- **`PID_STATUS_INFO` is four octets with the flags in the last one** (FIX-01, § 9.6.4.9):
+  what a reader takes as a big-endian u32 whatever the parameter list's endianness.
+
 ## Decisions in force from M3
 
 - **Fragmentation belongs to the writer's state, re-assembly to the reader's.** A writer with
