@@ -1,0 +1,19 @@
+# M4 lab — generated 2027-01-02T03:54:40Z
+commit of the vendored CycloneDDS: 5131ff35
+1798861594.788184 [37] interop_ke: Version: CycloneDDS 11.0.1 e3d368d 
+--- where the dispose of case L is decided (ddsi_receive.c, remote_make_sample)
+2030:  if (si->statusinfo == 0)
+2031-  {
+2032-    /* normal write */
+2033-    if (!(data_smhdr_flags & DDSI_DATA_FLAG_DATAFLAG) || sampleinfo->size == 0)
+2034-    {
+2035-      const struct ddsi_proxy_writer *pwr = sampleinfo->pwr;
+2036-      ddsi_guid_t guid;
+--- how the StatusInfo_t is read (ddsi_plist.c, deser_statusinfo)
+404-  if (srcoff1 + 4 > dd->bufsz)
+405-    return DDS_RETCODE_BAD_PARAMETER;
+406:  /* status info is always in BE format (it is an array of 4 octets according to the spec) --
+407-     fortunately we have 4 byte alignment anyway -- and can have bits set we don't grok
+408-     (which we discard) */
+409-  *x = ddsrt_fromBE4u (*((uint32_t *) (dd->buf + srcoff1))) & DDSI_STATUSINFO_STANDARDIZED;
+410-  *flagset->present |= flag;

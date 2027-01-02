@@ -127,10 +127,6 @@ fn observe(mut s: Progress, sample: blood_dds.Sample<blood_dds_examples.types.Ke
                 return
             },
         }
-        let hex = blood_rtps.hex_text(match info.instance_handle {
-            .Some(h) => h.key_hash,
-            .None => [0u8; 16],
-        })
         blood_dds_examples.interop.say("interop_keyed_sub: id=${m.id} value=${m.value} $state dgc=${info.disposed_generation_count} nwgc=${info.no_writers_generation_count}")?
         if m.id >= 0 {
             s.alive.push((m.id, m.value, info.disposed_generation_count, info.no_writers_generation_count))

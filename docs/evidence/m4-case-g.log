@@ -1,0 +1,27 @@
+# M4 case G' — Blood keyed writer -> Blood reader — 2027-01-02T03:55:54Z
+
+## G': the keyed contract between two Blood participants — 2027-01-02T03:55:54Z
+topic=m4-1798862154-6528 DDS_DOMAIN_ID=37 DDS_PUB_COUNT=4
+subscriber: /home/zet/blooddds-lab/bin/blood_interop_keyed_sub
+  env: DDS_ADDRESS=10.255.255.254 DDS_PARTICIPANT_INDEX=31
+publisher:  /home/zet/blooddds-lab/bin/blood_interop_keyed_pub
+  env: DDS_ADDRESS=10.255.255.254 DDS_PARTICIPANT_INDEX=30 DDS_PEER=10.255.255.254:16722
+publisher exit=0 subscriber exit=0
+--- publisher stdout/stderr
+interop_keyed_pub: domain 37 topic "m4-1798862154-6528" type KeyedTestMessage keyed participant 9ce3a174e4bed8c5636cd0e100000102 index 30
+interop_keyed_pub: matched a reader
+disposed id=2
+disposed id=3
+unregistered id=3 (no writers)
+--- subscriber stdout/stderr
+interop_keyed_sub: domain 37 topic "m4-1798862154-6528" type KeyedTestMessage keyed reader 26c151fd2415809f95641d0200000107 index 31
+interop_keyed_sub: id=1 value=10 ALIVE dgc=0 nwgc=0
+interop_keyed_sub: id=2 value=20 ALIVE dgc=0 nwgc=0
+interop_keyed_sub: id=3 value=30 ALIVE dgc=0 nwgc=0
+interop_keyed_sub: id=4 value=40 ALIVE dgc=0 nwgc=0
+interop_keyed_sub: id=2 change NOT_ALIVE_DISPOSED
+interop_keyed_sub: id=2 value=20 ALIVE dgc=1 nwgc=0
+interop_keyed_sub: id=3 change NOT_ALIVE_DISPOSED
+interop_keyed_sub: id=3 change NOT_ALIVE_DISPOSED
+interop_keyed_sub: id=-1 value=-10 ALIVE dgc=0 nwgc=0
+OK: 5 alive samples, the dispose, the reborn a generation older, the dispose and the unregister of id 3, and the marker

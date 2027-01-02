@@ -1,0 +1,34 @@
+# M4 case L2 — CycloneDDS keyed writer -> Blood reader — 2027-01-02T03:55:13Z
+
+## L2: the same lifecycle the other way — 2027-01-02T03:55:13Z
+topic=m4-1798862113-26565 DDS_DOMAIN_ID=37 DDS_PUB_COUNT=4
+subscriber: /home/zet/blooddds-lab/bin/blood_interop_keyed_sub
+  env: DDS_ADDRESS=10.255.255.254 DDS_PEER=10.255.255.254:16660
+publisher:  /home/zet/blooddds-lab/cyclonedds-rust/target/debug/examples/interop_keyed_pub
+  env: CYCLONEDDS_URI=file:///home/zet/blooddds-lab/cyclonedds-m4.xml
+publisher exit=0 subscriber exit=0
+--- publisher stdout/stderr
+interop_keyed_pub: domain 37 topic "m4-1798862113-26565" type KeyedTestMessage keyed
+interop_keyed_pub: matched a reader
+interop_keyed_pub: #1 id=1 value=10 alive
+interop_keyed_pub: #2 id=2 value=20 alive
+interop_keyed_pub: #3 id=3 value=30 alive
+interop_keyed_pub: #4 id=4 value=40 alive
+interop_keyed_pub: disposed id=2
+interop_keyed_pub: #reborn id=2 value=20 alive
+interop_keyed_pub: disposed id=3
+interop_keyed_pub: unregistered id=3
+interop_keyed_pub: #marker id=-1
+OK: wrote the keyed contract
+--- subscriber stdout/stderr
+interop_keyed_sub: domain 37 topic "m4-1798862113-26565" type KeyedTestMessage keyed reader ad90fc22d320e99b16be41e400000107 index 7
+interop_keyed_sub: id=1 value=10 ALIVE dgc=0 nwgc=0
+interop_keyed_sub: id=2 value=20 ALIVE dgc=0 nwgc=0
+interop_keyed_sub: id=3 value=30 ALIVE dgc=0 nwgc=0
+interop_keyed_sub: id=4 value=40 ALIVE dgc=0 nwgc=0
+interop_keyed_sub: id=2 change NOT_ALIVE_DISPOSED
+interop_keyed_sub: id=2 value=20 ALIVE dgc=1 nwgc=0
+interop_keyed_sub: id=3 change NOT_ALIVE_DISPOSED
+interop_keyed_sub: id=3 change NOT_ALIVE_DISPOSED
+interop_keyed_sub: id=-1 value=-10 ALIVE dgc=0 nwgc=0
+OK: 5 alive samples, the dispose, the reborn a generation older, the dispose and the unregister of id 3, and the marker

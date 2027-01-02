@@ -1,0 +1,48 @@
+# M4 audit — generated 2027-01-02T03:55:18Z
+
+## AUDIT-01: no foreign interface in the five repositories
+## blood-cdr (f8ea2f4)
+extern|Libc|subprocess|Process::|ffi references in .blood:
+    (none is a match: 0 expected)
+## blood-udp (a089512)
+extern|Libc|subprocess|Process::|ffi references in .blood:
+    (none is a match: 0 expected)
+## blood-rtps (af20d4b)
+extern|Libc|subprocess|Process::|ffi references in .blood:
+    (none is a match: 0 expected)
+## blood-idl (ef8de6e)
+extern|Libc|subprocess|Process::|ffi references in .blood:
+    (none is a match: 0 expected)
+## BloodDDS (2e9c433)
+extern|Libc|subprocess|Process::|ffi references in .blood:
+    (none is a match: 0 expected)
+
+## AUDIT-02: dependency graph and the lock
+Package {
+    name: "blood_dds"
+    version: "0.2.0"
+    deps: [
+        Dep { name: "blood_cdr", source: .Git { url: "file:///mnt/d/TI/git/blood-cdr", branch: "main" } }
+        Dep { name: "blood_rtps", source: .Git { url: "file:///mnt/d/TI/git/blood-rtps", branch: "main" } }
+        Dep { name: "blood_udp", source: .Git { url: "file:///mnt/d/TI/git/blood-udp", branch: "main" }, caps: [.Net, .Clock] }
+    ]
+}
+--- package.lock (deps)
+      name: "blood_cdr"
+      url: "file:///mnt/d/TI/git/blood-cdr"
+      version: "0.1.1"
+      ref: "refs/heads/main"
+      commit: "f8ea2f463566809a5fde30686d2c30b55bc75e97"
+      name: "blood_rtps"
+      url: "file:///mnt/d/TI/git/blood-rtps"
+      version: "0.3.0"
+      ref: "refs/heads/main"
+      commit: "af20d4ba49a4c76a53691922b428436a3cfffdf6"
+      name: "blood_udp"
+      url: "file:///mnt/d/TI/git/blood-udp"
+      version: "0.2.0"
+      ref: "refs/heads/main"
+      commit: "a089512f3fcf7b275c45a69f15e3698e69748234"
+--- readelf -d of a built example
+$ readelf -d /home/zet/blooddds-lab/bin/blood_interop_keyed_pub
+ 0x0000000000000001 (NEEDED)             Shared library: [libc.so.6]

@@ -1,0 +1,23 @@
+# M4 case L1 — Blood keyed writer -> CycloneDDS reader — 2027-01-02T03:55:11Z
+
+## L1: keyed lifecycle across the wire — 2027-01-02T03:55:11Z
+topic=m4-1798862111-13183 DDS_DOMAIN_ID=37 DDS_PUB_COUNT=4
+subscriber: /home/zet/blooddds-lab/cyclonedds-rust/target/debug/examples/interop_keyed_sub
+  env: CYCLONEDDS_URI=file:///home/zet/blooddds-lab/cyclonedds-m4.xml
+publisher:  /home/zet/blooddds-lab/bin/blood_interop_keyed_pub
+  env: DDS_ADDRESS=10.255.255.254 DDS_PEER=10.255.255.254:16660
+publisher exit=0 subscriber exit=0
+--- publisher stdout/stderr
+interop_keyed_pub: domain 37 topic "m4-1798862111-13183" type KeyedTestMessage keyed participant 99b9db548e60ee133463f67d00000102 index 7
+interop_keyed_pub: matched a reader
+disposed id=2
+disposed id=3
+unregistered id=3 (no writers)
+--- subscriber stdout/stderr
+interop_keyed_sub: domain 37 topic "m4-1798862111-13183" type KeyedTestMessage keyed, waiting for 4 alive samples, the reborn of 2 and the marker
+interop_keyed_sub: id=1 value=10 dgc=0
+interop_keyed_sub: id=2 value=20 dgc=0
+interop_keyed_sub: id=3 value=30 dgc=0
+interop_keyed_sub: id=4 value=40 dgc=0
+interop_keyed_sub: id=2 value=20 dgc=1
+OK: 5 alive samples, the reborn of id 2 a generation older and the marker

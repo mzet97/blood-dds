@@ -1,0 +1,16 @@
+# M4 trace — case L1 under the finest trace — 2027-01-02T03:55:16Z
+publisher exit=0 subscriber exit=0
+OK: 5 alive samples, the reborn of id 2 a generation older and the marker
+--- the Blood participant as CycloneDDS discovered it: bes c3f, the Writer Liveliness
+         Protocol's endpoints, and the liveliness it announces
+1798862117.418404 [37] dq.builtin: SPDP ST0 73a347f2:285da916:c101af7d:1c1 bes c3f NEW (data udp/10.255.255.254:16675@1 meta udp/10.255.255.254:16674@1) QOS={liveliness=0:20000000000}
+--- the liveliness the two sides announce
+      3 liveliness=0:10000000000
+      5 liveliness=0:100000000000
+     12 liveliness=0:20000000000
+     21 liveliness=0:9223372036854775807
+--- the keyed changes: the samples of id 2 and id 3, and no dropped write
+1798862117.470287 [37]       recv: data(application, vendor 0.0): 73a347f2:285da916:c101af7d:102 #2: ST0 m4t-1798862116/KeyedTestMessage:{2,20})
+1798862117.520391 [37]       recv: data(application, vendor 0.0): 73a347f2:285da916:c101af7d:102 #3: ST0 m4t-1798862116/KeyedTestMessage:{3,30})
+1798862117.671265 [37]       recv: data(application, vendor 0.0): 73a347f2:285da916:c101af7d:102 #6: ST0 m4t-1798862116/KeyedTestMessage:{2,20})
+writes dropped for a missing payload: 0

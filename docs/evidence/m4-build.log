@@ -1,0 +1,42 @@
+# M4 build — generated 2027-01-02T03:54:40Z
+$ blood build blood_dds_examples.interop_keyed_pub.main -o /home/zet/blooddds-lab/bin/blood_interop_keyed_pub
+ok: built blood_dds_examples.interop_keyed_pub.main -> /home/zet/blooddds-lab/bin/blood_interop_keyed_pub
+[exit 0]
+$ blood build blood_dds_examples.interop_keyed_sub.main -o /home/zet/blooddds-lab/bin/blood_interop_keyed_sub
+ok: built blood_dds_examples.interop_keyed_sub.main -> /home/zet/blooddds-lab/bin/blood_interop_keyed_sub
+[exit 0]
+--- what the keyed publisher links (AUDIT-02: libc only)
+$ readelf -d /home/zet/blooddds-lab/bin/blood_interop_keyed_pub
+
+Dynamic section at offset 0x9fdd8 contains 29 entries:
+  Tag        Type                         Name/Value
+ 0x0000000000000001 (NEEDED)             Shared library: [libc.so.6]
+ 0x000000000000001e (FLAGS)              BIND_NOW
+ 0x000000006ffffffb (FLAGS_1)            Flags: NOW PIE
+ 0x0000000000000015 (DEBUG)              0x0
+ 0x0000000000000007 (RELA)               0x10d8
+ 0x0000000000000008 (RELASZ)             1872 (bytes)
+ 0x0000000000000009 (RELAENT)            24 (bytes)
+ 0x0000000000000024 (RELR)               0x1828
+ 0x0000000000000023 (RELRSZ)             64 (bytes)
+ 0x0000000000000025 (RELRENT)            8 (bytes)
+ 0x0000000000000017 (JMPREL)             0x1868
+ 0x0000000000000002 (PLTRELSZ)           168 (bytes)
+ 0x0000000000000003 (PLTGOT)             0xa2218
+ 0x0000000000000014 (PLTREL)             RELA
+ 0x0000000000000006 (SYMTAB)             0x320
+ 0x000000000000000b (SYMENT)             24 (bytes)
+ 0x0000000000000005 (STRTAB)             0xcb4
+ 0x000000000000000a (STRSZ)              1055 (bytes)
+ 0x000000006ffffef5 (GNU_HASH)           0xc98
+ 0x0000000000000019 (INIT_ARRAY)         0xa1228
+ 0x000000000000001b (INIT_ARRAYSZ)       16 (bytes)
+ 0x000000000000001a (FINI_ARRAY)         0xa1220
+ 0x000000000000001c (FINI_ARRAYSZ)       8 (bytes)
+ 0x000000000000000c (INIT)               0xa0160
+ 0x000000000000000d (FINI)               0xa017c
+ 0x000000006ffffff0 (VERSYM)             0xb18
+ 0x000000006ffffffe (VERNEED)            0xbc4
+ 0x000000006fffffff (VERNEEDNUM)         1
+ 0x0000000000000000 (NULL)               0x0
+[exit 0]

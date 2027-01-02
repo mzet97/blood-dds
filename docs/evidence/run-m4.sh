@@ -46,8 +46,7 @@ CYC_TRACE="CYCLONEDDS_URI=file://$LAB/cyclonedds-m4-trace.xml"
 BADDR="DDS_ADDRESS=10.255.255.254"
 KPUB="$BIN/blood_interop_keyed_pub"
 KSUB="$BIN/blood_interop_keyed_sub"
-RPUB="$BLOODDDS_LAB_EXAMPLES/interop_keyed_pub"
-RSUB="$BLOODDDS_LAB_EXAMPLES/interop_keyed_sub"
+lab_paths() { RPUB="$BLOODDDS_LAB_EXAMPLES/interop_keyed_pub"; RSUB="$BLOODDDS_LAB_EXAMPLES/interop_keyed_sub"; }
 
 # pair <label> <subscriber> <publisher> "<subscriber env>" "<publisher env>" [count]
 # Subscriber first, publisher second, same contract values in both; unique topic per run. The
@@ -113,8 +112,42 @@ rust_examples() {
   echo "--- ldd interop_keyed_pub | grep ddsc"; ldd "$BLOODDDS_LAB_EXAMPLES/interop_keyed_pub" | grep ddsc
 }
 
+# A fact of CycloneDDS 0.11 as the laboratory has it, read in its vendored source (read-only):
+# the version, where it defines the entities and the status info of case L, and how it parses
+# the StatusInfo_t the fix of case L is about.
+lab() {
+  load_lab
+  echo "# M4 lab — generated $(stamp)"
+  echo "commit of the vendored CycloneDDS: $(git -C "$LAB/cyclonedds-rust/vendor/cyclonedds" rev-parse --short HEAD)"
+  grep -m1 "Version: CycloneDDS" "$LAB/trace/m4-l1.log" 2>/dev/null | cut -c1-120
+  SRC="$LAB/cyclonedds-rust/vendor/cyclonedds/src/core/ddsi/src"
+  echo "--- where the dispose of case L is decided (ddsi_receive.c, remote_make_sample)"
+  grep -n -A6 "if (si->statusinfo == 0)" "$SRC/ddsi_receive.c" | head -14
+  echo "--- how the StatusInfo_t is read (ddsi_plist.c, deser_statusinfo)"
+  grep -n -B2 -A4 "always in BE format" "$SRC/ddsi_plist.c"
+}
+
+# The Blood examples of the matrix, built into the lab's bin, and what they link.
+build() {
+  load_lab
+  echo "# M4 build — generated $(stamp)"
+  cd "$ROOT/BloodDDS/examples" || exit 1
+  run blood build blood_dds_examples.interop_keyed_pub.main -o "$KPUB"
+  run blood build blood_dds_examples.interop_keyed_sub.main -o "$KSUB"
+  echo "--- what the keyed publisher links (AUDIT-02: libc only)"
+  run readelf -d "$KPUB"
+}
+
+# Blood to Blood over the same contract: the sanity run before the foreign reader.
+case_g() {
+  load_lab
+  echo "# M4 case G' — Blood keyed writer -> Blood reader — $(stamp)"
+  pair "G': the keyed contract between two Blood participants" "$KSUB" "$KPUB" "$BADDR DDS_PARTICIPANT_INDEX=31" "$BADDR DDS_PARTICIPANT_INDEX=30 DDS_PEER=10.255.255.254:16722"
+}
+
 case_l1() {
   load_lab
+  lab_paths
   write_configs
   echo "# M4 case L1 — Blood keyed writer -> CycloneDDS reader — $(stamp)"
   pair "L1: keyed lifecycle across the wire" "$RSUB" "$KPUB" "$CYC" "$BADDR DDS_PEER=10.255.255.254:16660"
@@ -122,35 +155,41 @@ case_l1() {
 
 case_l2() {
   load_lab
+  lab_paths
   write_configs
   echo "# M4 case L2 — CycloneDDS keyed writer -> Blood reader — $(stamp)"
   pair "L2: the same lifecycle the other way" "$KSUB" "$RPUB" "$BADDR DDS_PEER=10.255.255.254:16660" "$CYC"
 }
 
-# The timed policies on the wire: CycloneDDS's own trace of a run where the Blood writer asks
-# for a DEADLINE and announces its LIVELINESS, and the Blood reader of a CycloneDDS writer —
-# the trace names the QoS Cyclone announces when it matches.
+# The policies and the keyed changes on the wire: case L1 under CycloneDDS's finest trace.
+# What the trace shows: the built-in endpoint set of the Blood participant — 0xc3f, the Writer
+# Liveliness Protocol's endpoints included — the liveliness both sides announce, the keyed
+# samples, and no write dropped for a missing payload.
 trace() {
   load_lab
+  lab_paths
   write_configs
   rm -f "$LAB/trace/m4.log"
-  echo "# M4 trace — the policies in discovery and matching — $(stamp)"
-  echo "\$ Blood writer (deadline 400 ms, liveliness 500 ms MANUAL_BY_TOPIC) -> CycloneDDS reader, finest trace"
-  ( export DDS_DOMAIN_ID=37 DDS_TOPIC_NAME="m4-trace-$(date +%s)" DDS_PUB_COUNT=2
-    export $BADDR DDS_PEER=10.255.255.254:16660
-    timeout 25 "$KPUB" > "$BIN/m4_trace_pub.out" 2>&1 ) &
+  xml_fixed cyclonedds-m4-trace.xml 0 16674 '<Tracing><Verbosity>finest</Verbosity><OutputFile>/home/zet/blooddds-lab/trace/m4.log</OutputFile></Tracing>'
+  echo "# M4 trace — case L1 under the finest trace — $(stamp)"
+  local topic="m4t-$(date +%s)"
+  ( export DDS_DOMAIN_ID=37 DDS_TOPIC_NAME="$topic" DDS_PUB_COUNT=4 $CYC_TRACE
+    timeout 40 "$RSUB" > "$BIN/m4_trace_sub.out" 2>&1 ) &
   local sp=$!
   sleep 1
-  ( export $CYC_TRACE DDS_DOMAIN_ID=37 DDS_TOPIC_NAME="$(cat "$BIN/m4_trace_pub.out" >/dev/null 2>&1; echo same)"
-    timeout 20 "$RSUB" > "$BIN/m4_trace_sub.out" 2>&1 )
-  wait "$sp"; local pe=$?
-  echo "publisher exit=$pe"
-  echo "--- what the trace says of the two policies"
-  grep -c "liveliness" "$LAB/trace/m4.log" | sed 's/^/liveliness lines: /'
-  grep -c "deadline" "$LAB/trace/m4.log" | sed 's/^/deadline lines: /'
-  grep -i "liveliness" "$LAB/trace/m4.log" | grep -i -m 6 "0x\|duration\|kind" | cut -c1-220
-  echo "--- the reader side as CycloneDDS matched it"
-  grep -i -m 4 "requesting\|offering\|incompatib" "$LAB/trace/m4.log" | cut -c1-220
+  ( export DDS_DOMAIN_ID=37 DDS_TOPIC_NAME="$topic" DDS_PUB_COUNT=4 $BADDR DDS_PEER=10.255.255.254:16660
+    timeout 40 "$KPUB" > "$BIN/m4_trace_pub.out" 2>&1 ); local pe=$?
+  wait "$sp"; local se=$?
+  echo "publisher exit=$pe subscriber exit=$se"
+  tail -1 "$BIN/m4_trace_sub.out"
+  echo "--- the Blood participant as CycloneDDS discovered it: bes c3f, the Writer Liveliness
+         Protocol's endpoints, and the liveliness it announces"
+  grep -m1 "bes c3f" "$LAB/trace/m4.log" | cut -c1-260
+  echo "--- the liveliness the two sides announce"
+  grep -o "liveliness=[0-9:]*" "$LAB/trace/m4.log" | sort | uniq -c
+  echo "--- the keyed changes: the samples of id 2 and id 3, and no dropped write"
+  grep "data(application" "$LAB/trace/m4.log" | grep -E ":\{(2|3)," | cut -c1-210
+  echo "writes dropped for a missing payload: $(grep -c 'without proper payload' "$LAB/trace/m4.log")"
 }
 
 audit() {
@@ -220,4 +259,18 @@ PKG
   run ./consumer_check
 }
 
-"${1:-gate}"
+# The dispatch: the targets name themselves as on the command line, the functions carry
+# underscores where the targets carry hyphens.
+case "${1:-gate}" in
+  gate) gate ;;
+  lab) lab ;;
+  build) build ;;
+  case-g) case_g ;;
+  rust) rust_examples ;;
+  case-l1) case_l1 ;;
+  case-l2) case_l2 ;;
+  trace) trace ;;
+  audit) audit ;;
+  publish) publish ;;
+  *) echo "no target $1"; exit 2 ;;
+esac

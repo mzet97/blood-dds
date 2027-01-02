@@ -1,0 +1,125 @@
+# M4 gate — generated 2027-01-02T03:54:08Z
+$ blood --version
+blood 0.0.26 (#9278c48e, store vintage #33f2e756)
+[exit 0]
+$ uname -m
+x86_64
+[exit 0]
+
+## blood-cdr
+commit f8ea2f4  dirty_files=0
+$ blood check
+ok: check
+[exit 0]
+$ blood lint
+ok: 0 lint findings
+[exit 0]
+$ blood test 
+ok listed=0 picked=18 executed=0 passed=18 failed=0 skipped=0 refused=0 cached=18
+[exit 0]
+$ blood test --seeds 0:64
+ok listed=0 picked=1 executed=1 passed=1 failed=0 skipped=17 refused=0
+[exit 0]
+$ blood test --engine native
+ok listed=0 picked=18 executed=18 passed=18 failed=0 skipped=0 refused=0
+[exit 0]
+$ blood test --release
+ok listed=0 picked=18 executed=18 passed=18 failed=0 skipped=0 refused=0
+[exit 0]
+$ blood check
+ok: check
+[exit 0]
+$ blood lint
+ok: 0 lint findings
+[exit 0]
+
+## blood-udp
+commit a089512  dirty_files=0
+$ blood check
+ok: check
+[exit 0]
+$ blood lint
+ok: 0 lint findings
+[exit 0]
+$ blood test 
+ok listed=0 picked=14 executed=5 passed=14 failed=0 skipped=0 refused=0 cached=9
+[exit 0]
+$ blood test --seeds 0:64
+ok listed=0 picked=2 executed=2 passed=2 failed=0 skipped=12 refused=0
+[exit 0]
+$ blood test --engine native
+ok listed=0 picked=14 executed=14 passed=14 failed=0 skipped=0 refused=0
+[exit 0]
+$ blood test --release
+ok listed=0 picked=14 executed=14 passed=14 failed=0 skipped=0 refused=0
+[exit 0]
+$ blood check
+ok: check
+[exit 0]
+$ blood lint
+ok: 0 lint findings
+[exit 0]
+
+## blood-rtps
+commit af20d4b  dirty_files=0
+$ blood check
+ok: check
+[exit 0]
+$ blood lint
+ok: 0 lint findings
+[exit 0]
+$ blood test 
+ok listed=0 picked=78 executed=8 passed=78 failed=0 skipped=0 refused=0 cached=70
+[exit 0]
+$ blood test --seeds 0:64
+ok listed=0 picked=4 executed=4 passed=4 failed=0 skipped=74 refused=0
+[exit 0]
+$ blood test --engine native
+ok listed=0 picked=78 executed=78 passed=78 failed=0 skipped=0 refused=0
+[exit 0]
+$ blood test --release
+ok listed=0 picked=78 executed=78 passed=78 failed=0 skipped=0 refused=0
+[exit 0]
+$ blood check
+ok: check
+[exit 0]
+$ blood lint
+ok: 0 lint findings
+[exit 0]
+
+## BloodDDS
+commit 2e9c433  dirty_files=10
+     M docs/evidence/run-m4.sh
+     M examples/interop_keyed_sub.blood
+    ?? docs/evidence/m4-audit.log
+    ?? docs/evidence/m4-build.log
+    ?? docs/evidence/m4-case-g.log
+    ?? docs/evidence/m4-case-l1.log
+    ?? docs/evidence/m4-case-l2.log
+    ?? docs/evidence/m4-gate.log
+    ?? docs/evidence/m4-lab.log
+    ?? docs/evidence/m4-trace.log
+$ blood check
+ok: check
+[exit 0]
+$ blood lint
+ok: 0 lint findings
+[exit 0]
+$ blood test 
+ok listed=0 picked=84 executed=70 passed=84 failed=0 skipped=0 refused=0 cached=14
+[exit 0]
+$ blood test --seeds 0:64
+ok listed=0 picked=1 executed=1 passed=1 failed=0 skipped=83 refused=0
+[exit 0]
+$ blood test --engine native
+ok listed=0 picked=84 executed=84 passed=84 failed=0 skipped=0 refused=0
+[exit 0]
+$ blood test --release
+ok listed=0 picked=84 executed=84 passed=84 failed=0 skipped=0 refused=0
+[exit 0]
+$ blood check
+ok: check
+[exit 0]
+$ blood lint
+ok: 0 lint findings
+[exit 0]
