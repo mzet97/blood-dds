@@ -307,3 +307,60 @@ test "the large type round trips above any fragment size, in both representation
         .Ok(_) => assert false,
     }
 }
+
+/// `module interop { struct KeyedTestMessage { @key long id; long value; }; }` — the keyed
+/// type of the M4 cases: instances told apart by `id`, disposed and unregistered through the
+/// contract of `interop_keyed_pub` and `interop_keyed_sub`.
+@derive(Copy)
+pub struct KeyedMessage {
+    pub id: i32
+    pub value: i32
+}
+
+/// The name both sides announce for it.
+pub const KEYED_TYPE_NAME: str = "KeyedTestMessage"
+
+fn encode_keyed(id: i32, value: i32) -> Result<Vec<u8>, blood_cdr.Error> {
+    let w = blood_cdr.Writer.new(.LittleEndian)
+    w.write_i32(id)
+    w.write_i32(value)
+    .Ok(w.into_vec())
+}
+
+fn decode_keyed(payload: [u8]) -> Result<KeyedMessage, blood_cdr.Error> {
+    try {
+        let r = blood_cdr.Reader.new(payload)?
+        let id = r.read_i32()?
+        let value = r.read_i32()?
+        KeyedMessage { id, value }
+    }
+}
+
+impl blood_dds.TypeSupport for KeyedMessage {
+    fn type_name() -> str {
+        KEYED_TYPE_NAME
+    }
+    fn encode(value: KeyedMessage) -> Result<Vec<u8>, str> {
+        let bytes: Result<Vec<u8>, blood_cdr.Error> = encode_keyed(value.id, value.value)
+        blood_dds.or_cdr_text(move bytes)
+    }
+    fn decode(bytes: Vec<u8>) -> Result<KeyedMessage, str> {
+        blood_dds.or_cdr_text(move decode_keyed(bytes))
+    }
+    fn is_keyed() -> bool {
+        true
+    }
+    fn key(value: KeyedMessage) -> Result<Vec<u8>, str> {
+        let w = blood_dds.KeyWriter.new()
+        blood_dds.KeyWriter.write_i32(mut w, value.id)
+        .Ok(blood_dds.KeyWriter.into_vec(move w))
+    }
+    fn from_key(bytes: Vec<u8>) -> Result<KeyedMessage, str> {
+        let parsed: Result<KeyedMessage, blood_cdr.Error> = try {
+            let r = blood_cdr.Reader.new(bytes)?
+            let id = r.read_i32()?
+            KeyedMessage { id, value: 0 }
+        }
+        blood_dds.or_cdr_text(move parsed)
+    }
+}

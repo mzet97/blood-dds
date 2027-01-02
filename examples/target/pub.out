@@ -1,0 +1,11 @@
+interop_keyed_pub: domain 37 topic "keyed-bb-1798861049-31587" type KeyedTestMessage keyed participant 2aaf6fb47c1b3cf41f92282400000102 index 30
+interop_keyed_pub: matched a reader
+#1 id=1 value=10 alive
+#2 id=2 value=20 alive
+#3 id=3 value=30 alive
+#4 id=4 value=40 alive
+disposed id=2
+#reborn id=2 value=20 alive
+disposed id=3
+unregistered id=3 (no writers)
+#marker id=-1

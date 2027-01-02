@@ -166,7 +166,7 @@ test "a dispose travels as the key alone: K flag, PID_KEY_HASH and STATUS_INFO i
             assert payload_is_key
             assert inline_qos.len() == 2
             assert inline_qos[0].id == blood_rtps.PID_KEY_HASH && blood_dds.same_hash(blood_dds.inline_hash(inline_qos) ?? [9u8; 16], ty_hash(7))
-            assert inline_qos[1].id == blood_rtps.PID_STATUS_INFO && inline_qos[1].value[0] == blood_rtps.CHANGE_DISPOSE
+            assert inline_qos[1].id == blood_rtps.PID_STATUS_INFO && inline_qos[1].value[3] == blood_rtps.CHANGE_DISPOSE
             // The payload is the CDR_BE encapsulation and the key holder.
             assert pl.len() == 8 && std.bytes.eq(pl.bytes.to_vec(), [0u8, 0, 0, 0, 0, 0, 0, 7].to_vec())
         },
@@ -207,7 +207,7 @@ test "an instance is reborn by a write after a dispose — the disposed generati
     let m = decode_message(out[0].bytes)?
     match m.submessages[1] {
         .Data { inline_qos, payload_is_key, .. } => {
-            assert payload_is_key && inline_qos[1].value[0] == (blood_rtps.CHANGE_DISPOSE | blood_rtps.CHANGE_UNREGISTER)
+            assert payload_is_key && inline_qos[1].value[3] == (blood_rtps.CHANGE_DISPOSE | blood_rtps.CHANGE_UNREGISTER)
         },
         _ => assert false,
     }
@@ -229,7 +229,7 @@ test "an instance is reborn by a write after a dispose — the disposed generati
     let out2 = ok_sends(move plain)
     let m2 = decode_message(out2[0].bytes)?
     match m2.submessages[1] {
-        .Data { inline_qos, .. } => assert inline_qos[1].value[0] == blood_rtps.CHANGE_UNREGISTER,
+        .Data { inline_qos, .. } => assert inline_qos[1].value[3] == blood_rtps.CHANGE_UNREGISTER,
         _ => assert false,
     }
 }
@@ -240,7 +240,7 @@ test "a plain unregister from the wire leaves the instance NOT_ALIVE_NO_WRITERS;
     // key alone and no key hash (sn 1), then a value of instance 7 (sn 2).
     let one = blood_rtps.Message.new(blood_rtps.MessageHeader { version: blood_rtps.PROTOCOL_VERSION, vendor_id: blood_rtps.VENDORID_UNKNOWN, guid_prefix: l.a.config.prefix })
     one.push(blood_rtps.Submessage.InfoDestination { guid_prefix: l.b.config.prefix })
-    let flags: Vec<u8> = [blood_rtps.CHANGE_UNREGISTER, 0, 0, 0]
+    let flags: Vec<u8> = [0, 0, 0, blood_rtps.CHANGE_UNREGISTER]
     let qos: Vec<blood_rtps.Parameter> = [blood_rtps.Parameter { id: blood_rtps.PID_STATUS_INFO, value: flags }]
     one.push(blood_rtps.Submessage.Data {
         reader_id: blood_rtps.ENTITYID_UNKNOWN,
@@ -274,7 +274,7 @@ test "a plain unregister from the wire leaves the instance NOT_ALIVE_NO_WRITERS;
     let l2 = keyed_discovered(deep)
     let one2 = blood_rtps.Message.new(blood_rtps.MessageHeader { version: blood_rtps.PROTOCOL_VERSION, vendor_id: blood_rtps.VENDORID_UNKNOWN, guid_prefix: l2.a.config.prefix })
     one2.push(blood_rtps.Submessage.InfoDestination { guid_prefix: l2.b.config.prefix })
-    let flags2: Vec<u8> = [blood_rtps.CHANGE_UNREGISTER, 0, 0, 0]
+    let flags2: Vec<u8> = [0, 0, 0, blood_rtps.CHANGE_UNREGISTER]
     let qos2: Vec<blood_rtps.Parameter> = [blood_rtps.Parameter { id: blood_rtps.PID_STATUS_INFO, value: flags2 }]
     one2.push(blood_rtps.Submessage.Data {
         reader_id: blood_rtps.ENTITYID_UNKNOWN,
@@ -323,7 +323,7 @@ test "a reader that gets no PID_KEY_HASH computes the KeyHash from the data, and
     send_all(mut l.net, 1, [blood_dds.Datagram { to: l.b.default_unicast, bytes: blood_rtps.encode(m, .LittleEndian)? }])
     pump(mut l)
     // A key-only DATA with the dispose flag and no key hash.
-    let flags: Vec<u8> = [blood_rtps.CHANGE_DISPOSE, 0, 0, 0]
+    let flags: Vec<u8> = [0, 0, 0, blood_rtps.CHANGE_DISPOSE]
     let qos: Vec<blood_rtps.Parameter> = [blood_rtps.Parameter { id: blood_rtps.PID_STATUS_INFO, value: flags }]
     let key_bytes: Vec<u8> = []
     key_bytes.push_bytes(blood_dds.KEY_ENCAPSULATION)

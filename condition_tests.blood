@@ -251,3 +251,4 @@ fn handle_of_hash(s: blood_dds.RawSample) -> [u8; 16] {
         .None => [0u8; 16],
     }
 }
+

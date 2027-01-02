@@ -1,0 +1,188 @@
+namespace blood_dds_examples.interop_keyed_pub
+
+// The keyed publisher of the M4 interoperability contract: a Blood participant that writes
+// `KeyedTestMessage` samples — an `id` key and a value — disposes an instance, writes it again
+// (reborn), and unregisters another, so a reader — Blood or CycloneDDS — sees dispose, rebirth
+// and the unregister's dispose. The environment is `interop.blood`'s, plus:
+//
+//   DDS_MATCH_MS        how long to wait for a reader before writing   (default 15000)
+//   DDS_INTERVAL_MS     between two samples                            (default 50)
+//   DDS_SETTLE_MS       pumping after the marker, for the answers      (default 500)
+//
+// The contract, by id: the samples 1..count alive (value id * 10), dispose id 2, write id 2
+// again (reborn), unregister id 3 — an instance still alive, so the unregister disposes it too
+// (WRITER_DATA_LIFECYCLE's default, § 2.2.3.21) — and the marker id -1 alive.
+//
+// Exit status: 0 when the contract was written after a reader matched, 1 when no reader matched
+// in time or an operation failed, 2 on bad configuration.
+
+fn run() -> u8 needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    let cfg = match blood_dds_examples.interop.config() {
+        .Ok(c) => c,
+        .Err(m) => {
+            blood_dds_examples.interop.complain("interop_keyed_pub", m)
+            return 2u8
+        },
+    }
+    let match_ms = match blood_dds_examples.interop.env_number("DDS_MATCH_MS", 15000) {
+        .Ok(m) => m,
+        .Err(m) => {
+            blood_dds_examples.interop.complain("interop_keyed_pub", m)
+            return 2u8
+        },
+    }
+    let interval_ms = match blood_dds_examples.interop.env_number("DDS_INTERVAL_MS", 50) {
+        .Ok(m) => m,
+        .Err(m) => {
+            blood_dds_examples.interop.complain("interop_keyed_pub", m)
+            return 2u8
+        },
+    }
+    let settle_ms = match blood_dds_examples.interop.env_number("DDS_SETTLE_MS", 500) {
+        .Ok(m) => m,
+        .Err(m) => {
+            blood_dds_examples.interop.complain("interop_keyed_pub", m)
+            return 2u8
+        },
+    }
+    let p = match blood_dds_examples.interop.participant(cfg) {
+        .Ok(opened) => opened,
+        .Err(m) => {
+            blood_dds_examples.interop.complain("interop_keyed_pub", m)
+            return 1u8
+        },
+    }
+    defer blood_dds.DomainParticipant.close(move p)
+    let topic = blood_dds.Topic.new<blood_dds_examples.types.KeyedMessage>(cfg.topic.clone())
+    let writer = match blood_dds.DomainParticipant.create_writer<blood_dds_examples.types.KeyedMessage>(mut p, move topic, blood_dds_examples.interop.qos(cfg)) {
+        .Ok(w) => w,
+        .Err(m) => {
+            blood_dds_examples.interop.complain("interop_keyed_pub", m)
+            return 1u8
+        },
+    }
+    blood_dds_examples.interop.say("interop_keyed_pub: domain ${cfg.domain} topic \"${cfg.topic}\" type ${blood_dds_examples.types.KEYED_TYPE_NAME} keyed participant ${blood_rtps.Guid.text(writer.guid)} index ${p.core.config.participant_index}")?
+    if !blood_dds.DomainParticipant.wait_for_writer(mut p, writer, match_ms * 1000000) {
+        blood_dds_examples.interop.complain("interop_keyed_pub", "TIMEOUT: no reader matched within ${match_ms} ms")
+        return 1u8
+    }
+    blood_dds_examples.interop.say("interop_keyed_pub: matched a reader")?
+    // The contract. Every step pumps, so the answers go out while it goes on.
+    let i: i32 = 1
+    while i.to_u64() <= cfg.count {
+        match write_one(mut p, writer, i) {
+            .Ok(_) => (),
+            .Err(m) => {
+                blood_dds_examples.interop.complain("interop_keyed_pub", "cannot write: $m")
+                return 1u8
+            },
+        }
+        blood_dds_examples.interop.say("#$i id=$i value=${i * 10} alive")?
+        match blood_dds_examples.interop.pause(mut p, interval_ms) {
+            .Ok(_) => (),
+            .Err(m) => {
+                blood_dds_examples.interop.complain("interop_keyed_pub", m)
+                return 1u8
+            },
+        }
+        i += 1
+    }
+    // Dispose id 2: the reader learns the instance no longer exists.
+    match blood_dds.DomainParticipant.dispose<blood_dds_examples.types.KeyedMessage>(mut p, writer, blood_dds_examples.types.KeyedMessage { id: 2, value: 0 }) {
+        .Ok(_) => (),
+        .Err(m) => {
+            blood_dds_examples.interop.complain("interop_keyed_pub", "cannot dispose: $m")
+            return 1u8
+        },
+    }
+    blood_dds_examples.interop.say("disposed id=2")?
+    match blood_dds_examples.interop.pause(mut p, interval_ms) {
+        .Ok(_) => (),
+        .Err(m) => {
+            blood_dds_examples.interop.complain("interop_keyed_pub", m)
+            return 1u8
+        },
+    }
+    // Write id 2 again: the instance is reborn, a generation older.
+    match write_one(mut p, writer, 2) {
+        .Ok(_) => (),
+        .Err(m) => {
+            blood_dds_examples.interop.complain("interop_keyed_pub", "cannot write: $m")
+            return 1u8
+        },
+    }
+    blood_dds_examples.interop.say("#reborn id=2 value=20 alive")?
+    match blood_dds_examples.interop.pause(mut p, interval_ms) {
+        .Ok(_) => (),
+        .Err(m) => {
+            blood_dds_examples.interop.complain("interop_keyed_pub", m)
+            return 1u8
+        },
+    }
+    // Dispose id 3, then unregister it: an instance already disposed is unregistered alone, so
+    // the reader sees it NOT_ALIVE_NO_WRITERS — the second dead state.
+    match blood_dds.DomainParticipant.dispose<blood_dds_examples.types.KeyedMessage>(mut p, writer, blood_dds_examples.types.KeyedMessage { id: 3, value: 0 }) {
+        .Ok(_) => (),
+        .Err(m) => {
+            blood_dds_examples.interop.complain("interop_keyed_pub", "cannot dispose: $m")
+            return 1u8
+        },
+    }
+    blood_dds_examples.interop.say("disposed id=3")?
+    match blood_dds_examples.interop.pause(mut p, interval_ms) {
+        .Ok(_) => (),
+        .Err(m) => {
+            blood_dds_examples.interop.complain("interop_keyed_pub", m)
+            return 1u8
+        },
+    }
+    match blood_dds.DomainParticipant.unregister_instance<blood_dds_examples.types.KeyedMessage>(mut p, writer, blood_dds_examples.types.KeyedMessage { id: 3, value: 0 }) {
+        .Ok(_) => (),
+        .Err(m) => {
+            blood_dds_examples.interop.complain("interop_keyed_pub", "cannot unregister: $m")
+            return 1u8
+        },
+    }
+    blood_dds_examples.interop.say("unregistered id=3 (no writers)")?
+    match blood_dds_examples.interop.pause(mut p, interval_ms) {
+        .Ok(_) => (),
+        .Err(m) => {
+            blood_dds_examples.interop.complain("interop_keyed_pub", m)
+            return 1u8
+        },
+    }
+    // The marker: an alive sample of id -1, as every contract of this repository ends.
+    match write_one(mut p, writer, -1) {
+        .Ok(_) => (),
+        .Err(m) => {
+            blood_dds_examples.interop.complain("interop_keyed_pub", "cannot write: $m")
+            return 1u8
+        },
+    }
+    blood_dds_examples.interop.say("#marker id=-1")?
+    match blood_dds_examples.interop.pause(mut p, settle_ms) {
+        .Ok(_) => (),
+        .Err(m) => {
+            blood_dds_examples.interop.complain("interop_keyed_pub", m)
+            return 1u8
+        },
+    }
+    0u8
+}
+
+/// Writes one alive sample of `id`, value id * 10.
+fn write_one(mut p: blood_dds.DomainParticipant, writer: blood_dds.DataWriter<blood_dds_examples.types.KeyedMessage>, id: i32) -> Result<(), str> needs { std.sys.Net } {
+    match blood_dds.DomainParticipant.write<blood_dds_examples.types.KeyedMessage>(mut p, writer, blood_dds_examples.types.KeyedMessage { id, value: id * 10 }) {
+        .Ok(_) => .Ok(()),
+        .Err(m) => .Err(m),
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Env } {
+    try { run()? } catch {
+        e => {
+            std.sys.Stdio.eprintln("interop_keyed_pub: $e")
+            1u8
+        },
+    }
+}

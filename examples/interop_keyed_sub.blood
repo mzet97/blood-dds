@@ -1,0 +1,215 @@
+namespace blood_dds_examples.interop_keyed_sub
+
+// The keyed subscriber of the M4 interoperability contract: a Blood reader of
+// `KeyedTestMessage` that checks the whole lifecycle a `interop_keyed_pub` — Blood or
+// CycloneDDS — puts its instances through: the samples 1..count alive, id 2 disposed and then
+// reborn a generation older, id 3 disposed and then left without writers by its unregister,
+// and the marker. The environment is `interop.blood`'s and the exit status is the same:
+// 0 when the contract was seen whole, 1 on a timeout or a sample out of contract, 2 on bad
+// configuration.
+
+/// What the reader saw, as it stands.
+struct Progress {
+    /// The alive samples in order: (id, value, disposed_generation_count,
+    /// no_writers_generation_count).
+    alive: Vec<(i32, i32, i32, i32)>
+    /// The changes that carry no value: (id, 1 disposed, 2 no writers).
+    changes: Vec<(i32, i32)>
+    /// The id of the last change, -9 when it named neither instance of the contract.
+    last_change_id: i32
+    marker: bool
+    rejections: Vec<str>
+}
+
+fn run() -> u8 needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    let cfg = match blood_dds_examples.interop.config() {
+        .Ok(c) => c,
+        .Err(m) => {
+            blood_dds_examples.interop.complain("interop_keyed_sub", m)
+            return 2u8
+        },
+    }
+    let timeout_ms = match blood_dds_examples.interop.env_number("DDS_TIMEOUT_MS", 30000) {
+        .Ok(m) => m,
+        .Err(m) => {
+            blood_dds_examples.interop.complain("interop_keyed_sub", m)
+            return 2u8
+        },
+    }
+    let p = match blood_dds_examples.interop.participant(cfg) {
+        .Ok(opened) => opened,
+        .Err(m) => {
+            blood_dds_examples.interop.complain("interop_keyed_sub", m)
+            return 1u8
+        },
+    }
+    defer blood_dds.DomainParticipant.close(move p)
+    let topic = blood_dds.Topic.new<blood_dds_examples.types.KeyedMessage>(cfg.topic.clone())
+    let reader = match blood_dds.DomainParticipant.create_reader<blood_dds_examples.types.KeyedMessage>(mut p, move topic, blood_dds_examples.interop.qos(cfg)) {
+        .Ok(r) => r,
+        .Err(m) => {
+            blood_dds_examples.interop.complain("interop_keyed_sub", m)
+            return 1u8
+        },
+    }
+    blood_dds_examples.interop.say("interop_keyed_sub: domain ${cfg.domain} topic \"${cfg.topic}\" type ${blood_dds_examples.types.KEYED_TYPE_NAME} keyed reader ${blood_rtps.Guid.text(reader.guid)} index ${p.core.config.participant_index}")?
+    let s = Progress { alive: [], changes: [], last_change_id: 0, marker: false, rejections: [] }
+    // The instances the contract disposes, by their KeyHash: the key holder of an id is its
+    // `long` big-endian (§ 9.6.4.8), and the handle names the instance by the hash of it.
+    let h2 = blood_dds.InstanceHandle { key_hash: blood_dds.key_hash_of([0u8, 0, 0, 2]) }
+    let h3 = blood_dds.InstanceHandle { key_hash: blood_dds.key_hash_of([0u8, 0, 0, 3]) }
+    let deadline = std.sys.Clock.now() + timeout_ms * 1000000
+    let done = false
+    while !done {
+        match blood_dds.DomainParticipant.take<blood_dds_examples.types.KeyedMessage>(mut p, reader) {
+            .Ok(samples) => {
+                for sample in samples {
+                    observe(mut s, sample, h2, h3)?
+                }
+            },
+            .Err(m) => {
+                blood_dds_examples.interop.complain("interop_keyed_sub", "cannot take: $m")
+                return 1u8
+            },
+        }
+        if s.marker || std.sys.Clock.now() >= deadline {
+            done = true
+        } else {
+            match blood_dds_examples.interop.pause(mut p, 20) {
+                .Ok(_) => (),
+                .Err(m) => {
+                    blood_dds_examples.interop.complain("interop_keyed_sub", m)
+                    return 1u8
+                },
+            }
+        }
+    }
+    check(mut s, cfg)?
+}
+
+/// The name of an instance state.
+fn state_text(state: blood_dds.InstanceStateKind) -> str {
+    if state == blood_dds.InstanceStateKind.ALIVE {
+        "ALIVE"
+    } else if state == blood_dds.InstanceStateKind.NOT_ALIVE_DISPOSED {
+        "NOT_ALIVE_DISPOSED"
+    } else {
+        "NOT_ALIVE_NO_WRITERS"
+    }
+}
+
+/// The id of a change that carries no value: the instance handle it names, against the two the
+/// contract disposes.
+fn id_of_change(h: Option<blood_dds.InstanceHandle>, h2: blood_dds.InstanceHandle, h3: blood_dds.InstanceHandle) -> i32 {
+    match h {
+        .Some(handle) => {
+            if blood_dds.same_hash(handle.key_hash, h2.key_hash) {
+                2
+            } else if blood_dds.same_hash(handle.key_hash, h3.key_hash) {
+                3
+            } else {
+                -9
+            }
+        },
+        .None => -9,
+    }
+}
+
+/// Notes one sample: a value or a change of instance state, with what it says of its instance.
+fn observe(mut s: Progress, sample: blood_dds.Sample<blood_dds_examples.types.KeyedMessage>, h2: blood_dds.InstanceHandle, h3: blood_dds.InstanceHandle) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let info = sample.info
+    let state = state_text(info.instance_state)
+    if info.valid_data {
+        let m = match sample.data {
+            .Some(v) => v,
+            .None => {
+                s.rejections.push("a valid sample that carries no value")
+                return
+            },
+        }
+        let hex = blood_rtps.hex_text(match info.instance_handle {
+            .Some(h) => h.key_hash,
+            .None => [0u8; 16],
+        })
+        blood_dds_examples.interop.say("interop_keyed_sub: id=${m.id} value=${m.value} $state dgc=${info.disposed_generation_count} nwgc=${info.no_writers_generation_count}")?
+        if m.id >= 0 {
+            s.alive.push((m.id, m.value, info.disposed_generation_count, info.no_writers_generation_count))
+        }
+    } else {
+        let id = id_of_change(info.instance_handle, h2, h3)
+        blood_dds_examples.interop.say("interop_keyed_sub: id=$id change $state")?
+        let code: i32 = if state == "NOT_ALIVE_DISPOSED" { 1 } else { 2 }
+        s.changes.push((id, code))
+        s.last_change_id = id
+        if id == -9 {
+            s.rejections.push("a change names neither instance the contract disposes")
+        }
+    }
+    match sample.data {
+        .Some(m) => {
+            if m.id == -1 {
+                s.marker = true
+            }
+        },
+        .None => (),
+    }
+}
+
+/// What the contract says, and what was seen: 0 when they agree.
+fn check(mut s: Progress, cfg: blood_dds_examples.interop.Config) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let count = cfg.count.to_i32()
+    // The alive samples: 1..count in order, values id * 10 — and id 2 once more, a generation
+    // older than its first life: the disposed_generation_count of the reborn is the proof the
+    // dispose was seen. The row of id 3 is not written again: unregistering it left it without
+    // writers, and a reader may reclaim such an instance, so its next life would tell nothing.
+    let i: u64 = 0
+    while i < s.alive.len() {
+        let (id, value, dgc, nwgc) = s.alive[i]
+        let expected = if i.to_i32() < count { i.to_i32() + 1 } else { 2 }
+        let want_dgc = if i.to_i32() < count { 0 } else { 1 }
+        if id != expected || value != id * 10 || dgc != want_dgc || nwgc != 0 {
+            s.rejections.push("alive #${i + 1}: id $id value $value disposed_gc $dgc no_writers_gc $nwgc, expected id $expected value ${expected * 10} disposed_gc $want_dgc no_writers_gc 0")
+        }
+        i += 1
+    }
+    if s.alive.len() != count.to_u64() + 1 {
+        s.rejections.push("saw ${s.alive.len()} alive samples, ${count} + the reborn expected")
+    }
+    // The changes: the dispose of 2, the dispose of 3 and the unregister of the instance
+    // already disposed — dispose dominates, so all three say NOT_ALIVE_DISPOSED (the state
+    // machine of § 2.2.2.5.1.3: a plain unregister never disposes, and a disposed instance
+    // stays disposed without writers).
+    if s.changes.len() != 3 {
+        s.rejections.push("saw ${s.changes.len()} changes of instance state, 3 expected")
+    }
+    let j: u64 = 0
+    while j < s.changes.len() {
+        let (id, code) = s.changes[j]
+        let want_id = if j == 0 { 2 } else { 3 }
+        if id != want_id || code != 1 {
+            s.rejections.push("change #${j + 1}: id $id code $code, id $want_id NOT_ALIVE_DISPOSED expected")
+        }
+        j += 1
+    }
+    if !s.marker {
+        s.rejections.push("the marker never came")
+    }
+    if s.rejections.len() == 0 {
+        blood_dds_examples.interop.say("OK: ${s.alive.len()} alive samples, the dispose, the reborn a generation older, the dispose and the unregister of id 3, and the marker")?
+        0u8
+    } else {
+        for r in s.rejections {
+            blood_dds_examples.interop.complain("interop_keyed_sub", r)
+        }
+        1u8
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Env } {
+    try { run()? } catch {
+        e => {
+            std.sys.Stdio.eprintln("interop_keyed_sub: $e")
+            1u8
+        },
+    }
+}

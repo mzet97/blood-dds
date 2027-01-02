@@ -31,8 +31,9 @@ fn udp4_only(locs: Vec<blood_rtps.Locator>) -> Vec<blood_rtps.Locator> {
 /// The STATUS_INFO flags of a DATA's inline QoS (§ 9.6.4): dispose is bit 0, unregister bit 1.
 fn status_flags(inline_qos: Vec<blood_rtps.Parameter>) -> u8 {
     for q in inline_qos {
-        if q.id == blood_rtps.PID_STATUS_INFO && q.value.len() >= 1 {
-            return q.value[0]
+        // StatusInfo_t is four octets with the flags in the last one (§ 9.6.4.9).
+        if q.id == blood_rtps.PID_STATUS_INFO && q.value.len() >= 4 {
+            return q.value[3]
         }
     }
     0

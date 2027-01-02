@@ -131,7 +131,7 @@ fn pmd_from_a(l: Lab, kind: u32, sn: u64, dispose: bool) -> Vec<u8> fails { bloo
     let m = blood_rtps.Message.new(blood_rtps.MessageHeader { version: blood_rtps.PROTOCOL_VERSION, vendor_id: blood_rtps.VENDORID_UNKNOWN, guid_prefix: l.a.config.prefix })
     m.push(blood_rtps.Submessage.InfoDestination { guid_prefix: l.b.config.prefix })
     let inline_qos: Vec<blood_rtps.Parameter> = if dispose {
-        [blood_rtps.Parameter { id: blood_rtps.PID_STATUS_INFO, value: [blood_rtps.CHANGE_DISPOSE, 0, 0, 0] }]
+        [blood_rtps.Parameter { id: blood_rtps.PID_STATUS_INFO, value: [0, 0, 0, blood_rtps.CHANGE_DISPOSE] }]
     } else {
         []
     }

@@ -48,7 +48,7 @@ test "a participant's SPDP withdrawal forgets it at once" {
     // B's announcement, with STATUS_INFO disposing it.
     let payload = blood_dds.spdp_payload(blood_dds.Participant.guid(l.b), l.b.metatraffic, l.b.default_unicast, 20, 37)?
     let m = blood_rtps.Message.new(blood_rtps.MessageHeader { version: blood_rtps.PROTOCOL_VERSION, vendor_id: blood_rtps.VENDORID_UNKNOWN, guid_prefix: l.b.config.prefix })
-    let flags: Vec<u8> = [blood_rtps.CHANGE_DISPOSE, 0, 0, 0]
+    let flags: Vec<u8> = [0, 0, 0, blood_rtps.CHANGE_DISPOSE]
     let qos: Vec<blood_rtps.Parameter> = [blood_rtps.Parameter { id: blood_rtps.PID_STATUS_INFO, value: flags }]
     m.push(blood_rtps.Submessage.Data {
         reader_id: blood_rtps.ENTITYID_SPDP_BUILTIN_PARTICIPANT_READER,

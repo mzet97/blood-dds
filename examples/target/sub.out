@@ -1,0 +1,11 @@
+interop_keyed_sub: domain 37 topic "keyed-bb-1798861049-31587" type KeyedTestMessage keyed reader c552a7b88a12618a00223a2d00000107 index 31
+interop_keyed_sub: id=1 value=10 ALIVE dgc=0 nwgc=0
+interop_keyed_sub: id=2 value=20 ALIVE dgc=0 nwgc=0
+interop_keyed_sub: id=3 value=30 ALIVE dgc=0 nwgc=0
+interop_keyed_sub: id=4 value=40 ALIVE dgc=0 nwgc=0
+interop_keyed_sub: id=2 change NOT_ALIVE_DISPOSED
+interop_keyed_sub: id=2 value=20 ALIVE dgc=1 nwgc=0
+interop_keyed_sub: id=3 change NOT_ALIVE_DISPOSED
+interop_keyed_sub: id=3 change NOT_ALIVE_DISPOSED
+interop_keyed_sub: id=-1 value=-10 ALIVE dgc=0 nwgc=0
+OK: 5 alive samples, the dispose, the reborn a generation older, the dispose and the unregister of id 3, and the marker
