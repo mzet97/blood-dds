@@ -215,7 +215,32 @@ stored `fn` captures nothing — so `poll_events` and the WaitSet are the ways t
 listener announces; a ParticipantMessageData of ours travels best effort, a lost one is not
 repaired (the next comes within the lease); Windows and a second host are not exercised.
 
-## M5–M6
+## M5 — IDL, gerador, XCDR2, descoberta de tipos
 
-Rows are added when each milestone starts; see `STATUS.md` for the current list.
+Every test cited below passed in the four modes of the M5 gate: `blood_cdr` 19, `blood_udp` 14,
+`blood_rtps` 78, `blood_idl` 16 (10 + 2 seeded across 64 seeds), `blood_dds` 85
+(`docs/evidence/m4-gate.log` stands for M4; the M5 logs are per-package runs recorded in the
+release commits).
+
+| ID | Requisito | Fonte | Cláusula | Módulo | Verificação | Estado | Evidência |
+|---|---|---|---|---|---|---|---|
+| IDL-01 | The IDL 4.2 subset lexes and parses: modules nesting, structs with `@key` and `@final/@appendable/@mutable`, enums with implicit (from 0) and explicit (negative included) case values, typedefs, bounded strings, one-level sequences with optional bounds, qualified names; every refusal names the offending token's offset; a random token soup parses or refuses, never panics (64 seeds) | Spec | IDL 4.2 §§ 7.2, 7.4.9; XTypes 1.3 § 7.2.2.2 | `blood_idl/lib`, `parse` | `lib.blood` (4 tests + the seeded source), `parse_tests.blood` (5: the keyed struct, the annotations and enums, modules and typedefs, the refusals with offsets, the seeded soup); `--seeds 0:64` green in all modes | PASS | `blood-idl` commit `383b103`, `077a98d` |
+| GEN-01 | The generator: a parsed file to Blood source — the `@derive` decided by member kind, the `impl TypeSupport` with the CDR encoder and decoder in declaration order, bounded strings carrying their cap, sequences as u32 count + elements, the key by `KeyWriter` over the `@key` members, enums with their IDL wire values, nested modules folded into the namespace | Spec + Local | IDL 4.2 § 7.4.9; DDS 1.4 § 2.3.4 (TypeSupport) | `blood_idl/gen` | `gen_tests.blood` (6: the keyed struct's fields/impl/KeyWriter/is_keyed, Copy by member kind, the enum wire map, sequences and caps, nested namespaces, totality over a refusal) | PASS | `blood-idl` commit `18ca882` |
+| GEN-02 | The generated type proven against the published stack: the generated `Reading` builds as a package over `blood-dds` v0.3.0 / `blood-rtps` v0.4.0 by tag and exchanges a keyed sample between two participants | Local | — | `blood_idl/examples` + a clean consumer | the consumer of `run-m4.sh publish` with the generated file: `blood pkg lock` 5 dependencies verified, `blood check` ok, the exchange `sensor=3 centi_celsius=205 ALIVE` | PASS | `docs/evidence/m5-publish.log` |
+| XCDR2-01 | The XCDR2 encapsulations `0x0002`/`0x0003` read and written; a final type's members encode exactly as XCDR1's (§ 7.4.4.1) — what changes is the encapsulation and the headers | Spec | XTypes 1.3 §§ 7.4.4.1–2 | `blood_cdr/cdr` | `cdr_tests.blood`: "XCDR2: the encapsulation ids 0x0002 and 0x0003 ride the header, and a final struct's members encode exactly as XCDR1's" — byte-exact in both orders | PASS | `blood-cdr` commit `d2ab683` |
+| XCDR2-02 | The DHEADER (the byte size of what follows, aligned four) and the EMHEADER (member id in 27 bits, the length flag in bit 28, the size inline in the three high bits or the flagged u32 after) round trip in both forms; an XCDR1 stream refuses both | Spec | XTypes 1.3 §§ 7.4.4.3–4 | `blood_cdr/cdr` | `cdr_tests.blood`: "XCDR2 DHEADER and EMHEADER round trip, with and without the size emheadered" — id 300 size 6 inline, id 1 size 200000 flagged, the XCDR1 refusal | PASS | `blood-cdr` commit `d2ab683` |
+| TYPE-01 | Type discovery: PID_TYPE_INFORMATION (0x0075) known, read from a peer, carried on `EndpointData`; the emission is BLOCKED — a nominal TypeInformation made CycloneDDS refuse the whole announcement ("invalid parameter list: pid 75 invalid", the trace of case L1), and the real payload needs the XCDR2 TypeObject encoding whose normative text is not in the laboratory | Spec + Observed | XTypes 1.3 § 7.2.4 | `blood_dds/discovery`, `blood_rtps/params` | `discovery_tests.blood`: "PID_TYPE_INFORMATION rides the announcement…" (the parameter absent, the reader accepting a peer's); the L1 trace with the refusal, L1 green again after the emission was withdrawn | BLOCKED (owner action: the XTypes 1.3 formal PDF in the laboratory, as the OMG PDFs were; then the TypeObject encoding and the TypeLookup service) | `blood-rtps` commit `9577228`, `blood-dds` commit `dfa41b3`, `docs/evidence/m4-case-l1.log` |
+| PUB-05 | `blood-idl` v0.1.0 (a new public repository), `blood-cdr` v0.2.0, `blood-dds` v0.4.0, `blood-rtps` v0.4.1 — by tag, consumable from GitHub by a clean consumer | Local | — | all | `run-m4.sh publish` with the new tags: `blood pkg lock` 5 verified dependencies, `blood check` ok, the keyed exchange over the generated `Reading` | PASS | `docs/evidence/m5-publish.log` |
+
+Known gaps at the end of M5: type discovery is at the parameter level alone — the XTypes
+TypeObject encoding, the minimal/complete identifiers and the TypeLookup service wait for the
+XTypes normative text (blocked with the real error above); the generator emits final structs
+only — appendable and mutable types generate with the annotation recorded but no extra members,
+as the subset refuses them at the SEDP level anyway; `@key` on non-primitive members generates
+a comment instead of a key serialization (the subset's keyed types key on primitives); XCDR2
+mutable-member alignment (DHEADER-driven) is not exercised by the generated final types.
+
+## M6
+
+Rows are added when the milestone starts; see `STATUS.md` for the current list.
 
