@@ -298,6 +298,8 @@ fn accept_sample(mut p: Participant, i: u64, writer: blood_rtps.Guid, sn: u64, m
     }
     p.endpoints[i].queue.push(fresh_sample(writer, sn, payload, kind, key, instance, dgc, nwgc, p.now_ns, expires_at_ns))
     p.stats.samples_received += 1
+    // DATA_AVAILABLE's ChangedStatusFlag (§ 2.2.4.2.1): samples no read or take has collected.
+    p.endpoints[i].statuses.data_changed = true
     // A reader without keys has no instances: it expects the next sample of the writer a period
     // from now (§ 2.2.3.7).
     let period = p.endpoints[i].qos.deadline_ns

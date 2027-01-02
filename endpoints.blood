@@ -256,6 +256,9 @@ fn match_pair(mut p: Participant, i: u64, j: u64) -> Vec<Pending> {
     }
     let remote = p.remote_endpoints[j].data.guid
     p.endpoints[i].matches.push(remote)
+    // SUBSCRIPTION_MATCHED or PUBLICATION_MATCHED counts the match (§ 2.2.2.5.2).
+    p.endpoints[i].statuses.matched.current_count += 1
+    p.endpoints[i].statuses.matched.current_count_change += 1
     if !p.endpoints[i].is_writer {
         let reliable = p.endpoints[i].qos.reliable && p.remote_endpoints[j].data.qos.reliable
         let state = blood_rtps.ReliableReader.new(p.endpoints[i].guid, remote)

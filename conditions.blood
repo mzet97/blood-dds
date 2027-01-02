@@ -1,0 +1,214 @@
+namespace blood_dds
+
+// Conditions (DDS 1.4 §§ 2.2.2.1.7–9, 2.2.4.4, 2.2.4.5): what a WaitSet waits for. A status
+// condition watches the ChangedStatusFlags of the statuses its entity counts; a read condition
+// watches the samples of a reader for one that fits its masks. Both are pure questions about
+// the participant's state; `WaitSet.wait` (the adapter) pumps the participant between two
+// questions. The GuardCondition is the WaitSet's own (§ 2.2.2.1.8): its trigger value is the
+// application's to set.
+
+/// The sample states a ReadCondition may watch (§ 2.2.2.5.1.2): the mask is the set of states
+/// it accepts, and a sample fits when its state is in every mask. A mask with neither side
+/// set accepts nothing.
+@derive(Copy)
+pub struct ReadMasks {
+    pub sample_not_read: bool
+    pub sample_read: bool
+    pub view_new: bool
+    pub view_not_new: bool
+    pub instance_alive: bool
+    pub instance_disposed: bool
+    pub instance_no_writers: bool
+}
+
+pub fn ReadMasks.all() -> ReadMasks {
+    ReadMasks { sample_not_read: true, sample_read: true, view_new: true, view_not_new: true, instance_alive: true, instance_disposed: true, instance_no_writers: true }
+}
+
+/// Whether a sample's states are in the mask's sets (§ 2.2.4.5).
+pub fn ReadMasks.fits(m: ReadMasks, s: RawSample) -> bool {
+    ReadMasks.fits_states(m, s.read, s.view_new, s.instance_state)
+}
+
+/// The same, for the states given — the ones a sample carries in its queue entry, or the
+/// current ones of the instance it belongs to.
+priv fn ReadMasks.fits_states(m: ReadMasks, read: bool, view_new: bool, instance_state: u8) -> bool {
+    let sample = if read { m.sample_read } else { m.sample_not_read }
+    let view = if view_new { m.view_new } else { m.view_not_new }
+    let instance = if instance_state == INSTANCE_ALIVE {
+        m.instance_alive
+    } else if instance_state == INSTANCE_NOT_ALIVE_DISPOSED {
+        m.instance_disposed
+    } else {
+        m.instance_no_writers
+    }
+    sample && view && instance
+}
+
+/// Whether the reader `reader` holds a sample the masks accept (§ 2.2.4.5): the trigger_value
+/// of a ReadCondition on it. The instance a sample belongs to counts as it stands now — a
+/// change that arrived after the sample keeps — without the collection's side effects.
+pub fn read_condition_fired(p: Participant, reader: blood_rtps.Guid, masks: ReadMasks) -> bool {
+    match Participant.endpoint(p, reader) {
+        .Some(i) => {
+            if p.endpoints[i].is_writer {
+                return false
+            }
+            let mut_fits = false
+            for s in p.endpoints[i].queue {
+                let read = s.read
+                let fits = match s.instance {
+                    .Some(n) => {
+                        if n < p.endpoints[i].instances.len() {
+                            let inst = p.endpoints[i].instances[n]
+                            ReadMasks.fits_states(masks, read, !inst.seen, Instance.state(inst))
+                        } else {
+                            ReadMasks.fits_states(masks, read, s.view_new, s.instance_state)
+                        }
+                    },
+                    .None => ReadMasks.fits_states(masks, read, s.view_new, s.instance_state),
+                }
+                if fits {
+                    mut_fits = true
+                }
+            }
+            mut_fits
+        },
+        .None => false,
+    }
+}
+
+/// Takes only the samples of `reader` the masks accept (§ 2.2.2.5.8, take_w_condition): they
+/// leave the queue, the others stay. The error names a GUID that is no reader of ours.
+pub fn Participant.take_w_condition(mut p: Participant, reader: blood_rtps.Guid, masks: ReadMasks) -> Result<Vec<RawSample>, str> {
+    let i = match Participant.endpoint(p, reader) {
+        .Some(i) => i,
+        .None => return .Err("no endpoint with this GUID"),
+    }
+    if p.endpoints[i].is_writer {
+        return .Err("the endpoint is not a reader")
+    }
+    snapshot(mut p, i)
+    let out: Vec<RawSample> = Vec.new<RawSample>()
+    let j: u64 = 0
+    while j < p.endpoints[i].queue.len() {
+        if ReadMasks.fits(masks, p.endpoints[i].queue[j]) {
+            out.push(clone_sample(p.endpoints[i].queue[j]))
+            p.endpoints[i].queue.try_remove(j)
+        } else {
+            j += 1
+        }
+    }
+    reclaim_instances(mut p, i)
+    p.endpoints[i].statuses.data_changed = false
+    .Ok(out)
+}
+
+/// Reads only the samples of `reader` the masks accept (§ 2.2.2.5.8, read_w_condition): they
+/// become READ and stay in the queue, the others keep their state. The error names a GUID that
+/// is no reader of ours.
+pub fn Participant.read_w_condition(mut p: Participant, reader: blood_rtps.Guid, masks: ReadMasks) -> Result<Vec<RawSample>, str> {
+    let i = match Participant.endpoint(p, reader) {
+        .Some(i) => i,
+        .None => return .Err("no endpoint with this GUID"),
+    }
+    if p.endpoints[i].is_writer {
+        return .Err("the endpoint is not a reader")
+    }
+    snapshot(mut p, i)
+    let out: Vec<RawSample> = Vec.new<RawSample>()
+    for k in 0..p.endpoints[i].queue.len() {
+        if ReadMasks.fits(masks, p.endpoints[i].queue[k]) {
+            out.push(clone_sample(p.endpoints[i].queue[k]))
+            p.endpoints[i].queue[k].read = true
+        }
+    }
+    for s in mut out {
+        s.read = true
+    }
+    // The instances the read returned count as seen (§ 2.2.2.5.1.4), as a whole read does.
+    for s in out.view_of() {
+        match s.instance {
+            .Some(n) => {
+                if n < p.endpoints[i].instances.len() {
+                    p.endpoints[i].instances[n].seen = true
+                }
+            },
+            .None => (),
+        }
+    }
+    p.endpoints[i].statuses.data_changed = false
+    .Ok(out)
+}
+
+/// A communication status change told to the application (§ 2.2.4): the endpoint it happened
+/// on, the kind, and the status as it stood. As far as this release counts them — see
+/// `StatusKind`.
+@derive(Copy)
+pub enum ListenerEvent {
+    DataAvailable { reader: blood_rtps.Guid }
+    RequestedDeadlineMissed { reader: blood_rtps.Guid, status: StatusCount }
+    OfferedDeadlineMissed { writer: blood_rtps.Guid, status: StatusCount }
+    LivelinessChanged { reader: blood_rtps.Guid, status: LivelinessChanged }
+    LivelinessLost { writer: blood_rtps.Guid, status: StatusCount }
+    RequestedIncompatibleQos { reader: blood_rtps.Guid, status: IncompatibleQos }
+    OfferedIncompatibleQos { writer: blood_rtps.Guid, status: IncompatibleQos }
+    SubscriptionMatched { reader: blood_rtps.Guid, status: MatchedStatus }
+    PublicationMatched { writer: blood_rtps.Guid, status: MatchedStatus }
+}
+
+/// The status changes `p` has pending, in the order of the statuses of each endpoint (§ 2.2.4.2):
+/// what a listener would be told of, or `poll_events` returns. Reading them resets what the
+/// statuses count as changed — the same reading a status accessor does — so the next call
+/// collects only what happened after.
+pub fn drain_events(mut p: Participant) -> Vec<ListenerEvent> {
+    let out: Vec<ListenerEvent> = Vec.new<ListenerEvent>()
+    for i in 0..p.endpoints.len() {
+        let e = p.endpoints[i].guid
+        let reader = !p.endpoints[i].is_writer
+        if reader && p.endpoints[i].statuses.data_changed {
+            p.endpoints[i].statuses.data_changed = false
+            out.push(ListenerEvent.DataAvailable { reader: e })
+        }
+        if p.endpoints[i].statuses.requested_deadline_missed.total_count_change != 0 {
+            let s = p.endpoints[i].statuses.requested_deadline_missed
+            p.endpoints[i].statuses.requested_deadline_missed = StatusCount.reset(s)
+            out.push(ListenerEvent.RequestedDeadlineMissed { reader: e, status: s })
+        }
+        if p.endpoints[i].statuses.offered_deadline_missed.total_count_change != 0 {
+            let s = p.endpoints[i].statuses.offered_deadline_missed
+            p.endpoints[i].statuses.offered_deadline_missed = StatusCount.reset(s)
+            out.push(ListenerEvent.OfferedDeadlineMissed { writer: e, status: s })
+        }
+        if p.endpoints[i].statuses.liveliness_changed.alive_count_change != 0 || p.endpoints[i].statuses.liveliness_changed.not_alive_count_change != 0 {
+            let s = p.endpoints[i].statuses.liveliness_changed
+            p.endpoints[i].statuses.liveliness_changed.alive_count_change = 0
+            p.endpoints[i].statuses.liveliness_changed.not_alive_count_change = 0
+            out.push(ListenerEvent.LivelinessChanged { reader: e, status: s })
+        }
+        if p.endpoints[i].statuses.liveliness_lost.total_count_change != 0 {
+            let s = p.endpoints[i].statuses.liveliness_lost
+            p.endpoints[i].statuses.liveliness_lost = StatusCount.reset(s)
+            out.push(ListenerEvent.LivelinessLost { writer: e, status: s })
+        }
+        if p.endpoints[i].statuses.incompatible.total_count_change != 0 {
+            let s = p.endpoints[i].statuses.incompatible
+            p.endpoints[i].statuses.incompatible.total_count_change = 0
+            if reader {
+                out.push(ListenerEvent.RequestedIncompatibleQos { reader: e, status: s })
+            } else {
+                out.push(ListenerEvent.OfferedIncompatibleQos { writer: e, status: s })
+            }
+        }
+        if p.endpoints[i].statuses.matched.current_count_change != 0 {
+            let s = p.endpoints[i].statuses.matched
+            p.endpoints[i].statuses.matched.current_count_change = 0
+            if reader {
+                out.push(ListenerEvent.SubscriptionMatched { reader: e, status: s })
+            } else {
+                out.push(ListenerEvent.PublicationMatched { writer: e, status: s })
+            }
+        }
+    }
+    out
+}

@@ -38,6 +38,15 @@ pub struct IncompatibleQos {
     pub last_policy: Option<PolicyId>
 }
 
+/// SubscriptionMatchedStatus and PublicationMatchedStatus, to the extent of the matching this
+/// release does: how many endpoints of the other kind the endpoint is matched with now, and the
+/// change since the status was last read.
+@derive(Copy, Eq, Show)
+pub struct MatchedStatus {
+    pub current_count: u64
+    pub current_count_change: i32
+}
+
 /// Every status an endpoint keeps, as it stands. Too large to copy whole: read them one by one.
 @derive(Eq)
 pub struct Statuses {
@@ -51,6 +60,11 @@ pub struct Statuses {
     pub liveliness_lost: StatusCount
     /// An endpoint of the other kind was found with QoS that do not agree with this one's.
     pub incompatible: IncompatibleQos
+    /// A reader: a matched writer was found or went away; a writer, a matched reader (§ 2.2.2.5.2).
+    pub matched: MatchedStatus
+    /// A reader: samples arrived that no read or take has collected yet — the ChangedStatusFlag
+    /// of DATA_ON_READERS' DATA_AVAILABLE (§ 2.2.4.2.1).
+    pub data_changed: bool
 }
 
 pub fn Statuses.new() -> Statuses {
@@ -60,6 +74,49 @@ pub fn Statuses.new() -> Statuses {
         liveliness_changed: LivelinessChanged { alive_count: 0, not_alive_count: 0, alive_count_change: 0, not_alive_count_change: 0, last_publication_handle: no_guid() },
         liveliness_lost: StatusCount { total_count: 0, total_count_change: 0, last_instance_handle: .None },
         incompatible: IncompatibleQos { total_count: 0, total_count_change: 0, last_policy: .None },
+        matched: MatchedStatus { current_count: 0, current_count_change: 0 },
+        data_changed: false,
+    }
+}
+
+/// The communication statuses a StatusCondition can be sensitive to (§ 2.2.2.1.9), as far as
+/// this release counts them: the ones of the reader first, then the writer's. The kinds the
+/// release does not count — SAMPLE_REJECTED, SAMPLE_LOST, and DATA_ON_READERS on the
+/// subscriber — are absent from the list and a condition naming none of these fires never.
+@derive(Copy, Eq, Show)
+pub enum StatusKind {
+    DataAvailable
+    RequestedDeadlineMissed
+    LivelinessChanged
+    RequestedIncompatibleQos
+    SubscriptionMatched
+    LivelinessLost
+    OfferedDeadlineMissed
+    OfferedIncompatibleQos
+    PublicationMatched
+}
+
+/// The trigger_value of one status kind on the endpoint (§ 2.2.4.4.1): its ChangedStatusFlag —
+/// true when what the status counts changed and the status has not been read since. A kind that
+/// does not belong to the endpoint's kind — the writer's on a reader, say — is never true.
+pub fn status_fired(p: Participant, endpoint: blood_rtps.Guid, kind: StatusKind) -> bool {
+    match Participant.endpoint(p, endpoint) {
+        .Some(i) => {
+            let s = p.endpoints[i].statuses
+            let reader = !p.endpoints[i].is_writer
+            match kind {
+                .DataAvailable => reader && s.data_changed,
+                .RequestedDeadlineMissed => reader && s.requested_deadline_missed.total_count_change != 0,
+                .LivelinessChanged => reader && (s.liveliness_changed.alive_count_change != 0 || s.liveliness_changed.not_alive_count_change != 0),
+                .RequestedIncompatibleQos => reader && s.incompatible.total_count_change != 0,
+                .SubscriptionMatched => reader && s.matched.current_count_change != 0,
+                .LivelinessLost => !reader && s.liveliness_lost.total_count_change != 0,
+                .OfferedDeadlineMissed => !reader && s.offered_deadline_missed.total_count_change != 0,
+                .OfferedIncompatibleQos => !reader && s.incompatible.total_count_change != 0,
+                .PublicationMatched => !reader && s.matched.current_count_change != 0,
+            }
+        },
+        .None => false,
     }
 }
 

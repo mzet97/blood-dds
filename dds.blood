@@ -356,6 +356,77 @@ pub fn DomainParticipant.assert_participant_liveliness(mut p: DomainParticipant)
     DomainParticipant.send(mut p, datagrams)
 }
 
+/// The SUBSCRIPTION_MATCHED status of `reader` (§ 2.2.2.5.2): how many matched writers it has,
+/// and the change since the status was last read — which this does.
+pub fn DomainParticipant.subscription_matched<T: TypeSupport>(mut p: DomainParticipant, reader: DataReader<T>) -> Result<MatchedStatus, str> {
+    Participant.subscription_matched(mut p.core, reader.guid)
+}
+
+/// The PUBLICATION_MATCHED status of `writer` (§ 2.2.2.4.2): how many matched readers it has,
+/// and the change since the status was last read — which this does.
+pub fn DomainParticipant.publication_matched<T: TypeSupport>(mut p: DomainParticipant, writer: DataWriter<T>) -> Result<MatchedStatus, str> {
+    Participant.publication_matched(mut p.core, writer.guid)
+}
+
+/// The REQUESTED_INCOMPATIBLE_QOS status of `reader` (§ 2.2.2.5.2): how many writers of the
+/// topic were found with QoS that do not agree with the reader's, and which policy disagreed
+/// last, since the status was last read — which this does.
+pub fn DomainParticipant.requested_incompatible_qos<T: TypeSupport>(mut p: DomainParticipant, reader: DataReader<T>) -> Result<IncompatibleQos, str> {
+    Participant.requested_incompatible_qos(mut p.core, reader.guid)
+}
+
+/// The OFFERED_INCOMPATIBLE_QOS status of `writer` (§ 2.2.2.4.2): how many readers of the topic
+/// were found with QoS that do not agree with the writer's, and which policy disagreed last,
+/// since the status was last read — which this does.
+pub fn DomainParticipant.offered_incompatible_qos<T: TypeSupport>(mut p: DomainParticipant, writer: DataWriter<T>) -> Result<IncompatibleQos, str> {
+    Participant.offered_incompatible_qos(mut p.core, writer.guid)
+}
+
+/// Takes only the samples of `reader` the masks accept (§ 2.2.2.5.8, take_w_condition),
+/// decoded, oldest first; the others stay in the queue.
+pub fn DomainParticipant.take_w_condition<T: TypeSupport>(mut p: DomainParticipant, reader: DataReader<T>, masks: ReadMasks) -> Result<Vec<Sample<T>>, str> {
+    let raw = match Participant.take_w_condition(mut p.core, reader.guid, masks) {
+        .Ok(s) => s,
+        .Err(m) => return .Err(m),
+    }
+    decode_all<T>(move raw, reader.topic)
+}
+
+/// Reads only the samples of `reader` the masks accept (§ 2.2.2.5.8, read_w_condition),
+/// decoded, oldest first; they become READ and stay in the queue.
+pub fn DomainParticipant.read_w_condition<T: TypeSupport>(mut p: DomainParticipant, reader: DataReader<T>, masks: ReadMasks) -> Result<Vec<Sample<T>>, str> {
+    let raw = match Participant.read_w_condition(mut p.core, reader.guid, masks) {
+        .Ok(s) => s,
+        .Err(m) => return .Err(m),
+    }
+    decode_all<T>(move raw, reader.topic)
+}
+
+/// Waits (§ 2.2.2.1.6.3) until a condition of `ws` has its trigger_value TRUE or `timeout_ns`
+/// pass, pumping the participant between two looks — datagrams, timers, statuses. Answers with
+/// every fired condition, in the order attached; the timeout alone is the error. A GuardCondition
+/// of the WaitSet set true answers at once, before any pump.
+pub fn DomainParticipant.wait(mut p: DomainParticipant, ws: WaitSet, timeout_ns: u64) -> Result<Vec<Fired>, str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let deadline = std.sys.Clock.now() + timeout_ns
+    let done = false
+    let out: Vec<Fired> = Vec.new<Fired>()
+    while !done {
+        let hits = WaitSet.fired(ws, p.core)
+        if hits.len() > 0 {
+            return .Ok(hits)
+        }
+        let now = std.sys.Clock.now()
+        if now >= deadline {
+            return .Err("the timeout passed with nothing fired")
+        }
+        match p.poll(.Some(deadline - now)) {
+            .Ok(_) => (),
+            .Err(m) => return .Err(m),
+        }
+    }
+    .Ok(out)
+}
+
 /// Takes every sample of `reader`, decoded, oldest first: the values, and the changes of
 /// instance state that carry none. A sample that does not decode fails the whole take, by type
 /// and topic.

@@ -212,6 +212,7 @@ pub fn participant(cfg: Config) -> Result<blood_dds.DomainParticipant, str> need
         announce_every_ns: 100000000,
         heartbeat_every_ns: 200000000,
         response_delay_ns: blood_rtps.HEARTBEAT_RESPONSE_DELAY_NS,
+        listener: .None,
     }
     blood_dds.DomainParticipant.open(opts, move peers)
 }

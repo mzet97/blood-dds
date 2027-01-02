@@ -1,0 +1,111 @@
+namespace blood_dds
+
+// The WaitSet (DDS 1.4 §§ 2.2.2.1.6, 2.2.4.4): the conditions attached to it, and what fired —
+// which the adapter asks between two pumps of the participant. A GuardCondition is the
+// application's own switch (§ 2.2.2.1.8); a status condition is a set of StatusKinds on an
+// endpoint; a read condition is a mask set on a reader. A condition is named by where it
+// stands in the WaitSet's list — a `fn` value cannot capture, so a condition holds no closure,
+// and identity is an index.
+
+/// What a wait answered with: the kind of condition and its index in the WaitSet's list — and,
+/// for a status condition, the status that fired first.
+@derive(Copy, Eq)
+pub enum Fired {
+    Guard { index: u64 }
+    Status { index: u64, kind: StatusKind }
+    Read { index: u64 }
+}
+
+/// One attached condition, as the WaitSet keeps it.
+pub struct Attached {
+    /// A GuardCondition (§ 2.2.2.1.8) when true — and then `guard` is its trigger value, the
+    /// application's to set.
+    pub is_guard: bool
+    pub guard: bool
+    /// The endpoint a status condition or a read condition watches; zeros for a guard.
+    pub endpoint: blood_rtps.Guid
+    /// A status condition's enabled statuses (§ 2.2.2.1.9.1); empty on a guard and a read
+    /// condition.
+    pub enabled: Vec<StatusKind>
+    /// A read condition's masks (§ 2.2.2.5.8).
+    pub masks: ReadMasks
+}
+
+/// A WaitSet with its attached conditions, in the order they were attached.
+pub struct WaitSet {
+    pub attached: Vec<Attached>
+}
+
+pub fn WaitSet.new() -> WaitSet {
+    WaitSet { attached: Vec.new<Attached>() }
+}
+
+/// Attaches a GuardCondition and returns its index (§ 2.2.2.1.6.1). Its trigger value starts
+/// false (§ 2.2.2.1.8); `WaitSet.set_guard` sets it, and the wait answers with it while it
+/// stands.
+pub fn WaitSet.attach_guard(mut ws: WaitSet) -> u64 {
+    ws.attached.push(Attached { is_guard: true, guard: false, endpoint: no_guid(), enabled: Vec.new<StatusKind>(), masks: ReadMasks.all() })
+    ws.attached.len() - 1
+}
+
+/// The GuardCondition `index` set to `value` (§ 2.2.2.1.8.1). An index with no guard is nothing.
+pub fn WaitSet.set_guard(mut ws: WaitSet, index: u64, value: bool) {
+    if index < ws.attached.len() && ws.attached[index].is_guard {
+        ws.attached[index].guard = value
+    }
+}
+
+/// Attaches a StatusCondition on `endpoint` for the `enabled` statuses (§ 2.2.2.1.9.1) and
+/// returns its index.
+pub fn WaitSet.attach_status(mut ws: WaitSet, endpoint: blood_rtps.Guid, enabled: Vec<StatusKind>) -> u64 {
+    ws.attached.push(Attached { is_guard: false, guard: false, endpoint, enabled: enabled.view_of().to_vec(), masks: ReadMasks.all() })
+    ws.attached.len() - 1
+}
+
+/// Attaches a ReadCondition on `reader` for the `masks` (§ 2.2.2.5.8) and returns its index.
+pub fn WaitSet.attach_read(mut ws: WaitSet, reader: blood_rtps.Guid, masks: ReadMasks) -> u64 {
+    ws.attached.push(Attached { is_guard: false, guard: false, endpoint: reader, enabled: Vec.new<StatusKind>(), masks })
+    ws.attached.len() - 1
+}
+
+/// Detaches the condition `index` (§ 2.2.2.1.6.2). The error names an index with nothing
+/// attached (PRECONDITION_NOT_MET); the indexes above it move down one.
+pub fn WaitSet.detach(mut ws: WaitSet, index: u64) -> Result<(), str> {
+    if index >= ws.attached.len() {
+        return .Err("nothing is attached at this index")
+    }
+    ws.attached.try_remove(index)
+    .Ok(())
+}
+
+/// The attached conditions, in order (§ 2.2.2.1.6.4): how many, and how many are guards.
+pub fn WaitSet.conditions(ws: WaitSet) -> (u64, u64) {
+    let guards: u64 = 0
+    for a in ws.attached {
+        if a.is_guard {
+            guards += 1
+        }
+    }
+    (ws.attached.len(), guards)
+}
+
+/// What is fired at the participant's state `p` (§ 2.2.4.4): every attached condition whose
+/// trigger_value is TRUE, in the order attached. Pure — the adapter pumps the participant
+/// between two calls.
+pub fn WaitSet.fired(ws: WaitSet, p: Participant) -> Vec<Fired> {
+    let out: Vec<Fired> = Vec.new<Fired>()
+    for k in 0..ws.attached.len() {
+        if ws.attached[k].is_guard && ws.attached[k].guard {
+            out.push(Fired.Guard { index: k })
+        } else if ws.attached[k].enabled.len() > 0 {
+            for kind in ws.attached[k].enabled {
+                if status_fired(p, ws.attached[k].endpoint, kind) {
+                    out.push(Fired.Status { index: k, kind })
+                }
+            }
+        } else if read_condition_fired(p, ws.attached[k].endpoint, ws.attached[k].masks) {
+            out.push(Fired.Read { index: k })
+        }
+    }
+    out
+}

@@ -369,6 +369,7 @@ pub fn Participant.take(mut p: Participant, reader: blood_rtps.Guid) -> Result<V
     snapshot(mut p, i)
     let out = std.mem.take(mut p.endpoints[i].queue)
     reclaim_instances(mut p, i)
+    p.endpoints[i].statuses.data_changed = false
     .Ok(out)
 }
 
@@ -391,6 +392,71 @@ pub fn Participant.read(mut p: Participant, reader: blood_rtps.Guid) -> Result<V
         s.read = true
     }
     mark_read(mut p, i)
+    p.endpoints[i].statuses.data_changed = false
+    .Ok(out)
+}
+
+/// The SUBSCRIPTION_MATCHED status of `reader` (§ 2.2.2.5.2): how many matched writers it has,
+/// and the change since the status was last read — which this does. The error names a GUID that
+/// is no reader of ours.
+pub fn Participant.subscription_matched(mut p: Participant, reader: blood_rtps.Guid) -> Result<MatchedStatus, str> {
+    let i = match Participant.endpoint(p, reader) {
+        .Some(i) => i,
+        .None => return .Err("no endpoint with this GUID"),
+    }
+    if p.endpoints[i].is_writer {
+        return .Err("the endpoint is not a reader")
+    }
+    let out = p.endpoints[i].statuses.matched
+    p.endpoints[i].statuses.matched.current_count_change = 0
+    .Ok(out)
+}
+
+/// The PUBLICATION_MATCHED status of `writer` (§ 2.2.2.4.2): how many matched readers it has,
+/// and the change since the status was last read — which this does. The error names a GUID that
+/// is no writer of ours.
+pub fn Participant.publication_matched(mut p: Participant, writer: blood_rtps.Guid) -> Result<MatchedStatus, str> {
+    let i = match Participant.endpoint(p, writer) {
+        .Some(i) => i,
+        .None => return .Err("no endpoint with this GUID"),
+    }
+    if !p.endpoints[i].is_writer {
+        return .Err("the endpoint is not a writer")
+    }
+    let out = p.endpoints[i].statuses.matched
+    p.endpoints[i].statuses.matched.current_count_change = 0
+    .Ok(out)
+}
+
+/// The REQUESTED_INCOMPATIBLE_QOS status of `reader` (§ 2.2.2.5.2): how many writers of the
+/// topic were found with QoS that do not agree with the reader's, and which policy disagreed
+/// last, since the status was last read — which this does.
+pub fn Participant.requested_incompatible_qos(mut p: Participant, reader: blood_rtps.Guid) -> Result<IncompatibleQos, str> {
+    let i = match Participant.endpoint(p, reader) {
+        .Some(i) => i,
+        .None => return .Err("no endpoint with this GUID"),
+    }
+    if p.endpoints[i].is_writer {
+        return .Err("the endpoint is not a reader")
+    }
+    let out = p.endpoints[i].statuses.incompatible
+    p.endpoints[i].statuses.incompatible.total_count_change = 0
+    .Ok(out)
+}
+
+/// The OFFERED_INCOMPATIBLE_QOS status of `writer` (§ 2.2.2.4.2): how many readers of the topic
+/// were found with QoS that do not agree with the writer's, and which policy disagreed last,
+/// since the status was last read — which this does.
+pub fn Participant.offered_incompatible_qos(mut p: Participant, writer: blood_rtps.Guid) -> Result<IncompatibleQos, str> {
+    let i = match Participant.endpoint(p, writer) {
+        .Some(i) => i,
+        .None => return .Err("no endpoint with this GUID"),
+    }
+    if !p.endpoints[i].is_writer {
+        return .Err("the endpoint is not a writer")
+    }
+    let out = p.endpoints[i].statuses.incompatible
+    p.endpoints[i].statuses.incompatible.total_count_change = 0
     .Ok(out)
 }
 
@@ -454,6 +520,8 @@ fn forget_remote_endpoint(mut p: Participant, g: blood_rtps.Guid) {
         while k < p.endpoints[i].matches.len() {
             if p.endpoints[i].matches[k] == g {
                 p.endpoints[i].matches.try_remove(k)
+                p.endpoints[i].statuses.matched.current_count -= 1
+                p.endpoints[i].statuses.matched.current_count_change -= 1
             } else {
                 k += 1
             }

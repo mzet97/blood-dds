@@ -149,6 +149,8 @@ pub struct ParticipantStats {
     /// ParticipantMessageData written and received: the Writer Liveliness Protocol (§ 8.4.13).
     pub pmd_sent: u64
     pub pmd_received: u64
+    /// What the listener's function returned, added up (§ 2.2.4.3).
+    pub listener_acks: u64
 }
 
 /// How the participant is set up.
@@ -272,7 +274,7 @@ pub fn Participant.new(move config: Config) -> Result<Participant, str> {
         remote_endpoints: Vec.new<RemoteEndpoint>(),
         sedp_writers: [blood_rtps.ReliableWriter.new(pub_writer, SEDP_HISTORY), blood_rtps.ReliableWriter.new(sub_writer, SEDP_HISTORY)],
         sedp_readers: Vec.new<SedpReader>(),
-        stats: ParticipantStats { spdp_sent: 0, spdp_received: 0, sedp_sent: 0, sedp_received: 0, samples_received: 0, expired: 0, samples_expired: 0, pmd_sent: 0, pmd_received: 0 },
+        stats: ParticipantStats { spdp_sent: 0, spdp_received: 0, sedp_sent: 0, sedp_received: 0, samples_received: 0, expired: 0, samples_expired: 0, pmd_sent: 0, pmd_received: 0, listener_acks: 0 },
         last_refusal: "",
         last_sedp: "",
         last_heartbeat: "",

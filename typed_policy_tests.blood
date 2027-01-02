@@ -311,3 +311,80 @@ test "LIFESPAN on real sockets: a sample lives 300 ms in the reader's queue and 
         }
     }
 }
+
+/// The listener's answer (§ 2.2.4.3): a stored function captures nothing, so it can only read
+/// what it is given — it answers a distinct code for each kind of event, and the participant
+/// adds the codes up in `core.stats.listener_acks`.
+fn listener_ack(ev: ListenerEvent) -> u64 {
+    match ev {
+        .DataAvailable { .. } => 1
+        .RequestedDeadlineMissed { .. } => 3
+        .OfferedDeadlineMissed { .. } => 9
+        .LivelinessChanged { .. } => 7
+        .LivelinessLost { .. } => 21
+        .RequestedIncompatibleQos { .. } => 11
+        .OfferedIncompatibleQos { .. } => 13
+        .SubscriptionMatched { .. } => 17
+        .PublicationMatched { .. } => 19
+    }
+}
+
+test "a listener is told of the match, the data and the deadline miss after each poll, and what it answers is counted; without one the changes stand for the statuses (§ 2.2.4.3)" {
+    provide { std.sys.Host } {
+        let with_listener = blood_dds.Options { domain: blood_dds.DOMAIN, address: std.sys.Ipv4Addr.LOCALHOST, first_index: 26, lease_s: 20, announce_every_ns: 3000000000, heartbeat_every_ns: 1000000000, response_delay_ns: blood_rtps.HEARTBEAT_RESPONSE_DELAY_NS, listener: .Some(listener_ack) }
+        let a = match DomainParticipant.open(with_listener, move Vec.new<blood_rtps.Locator>()) {
+            .Ok(p) => p,
+            .Err(m) => {
+                assert m == ""
+                return
+            },
+        }
+        defer DomainParticipant.close(move a)
+        let no_peers_b: Vec<blood_rtps.Locator> = []
+        let b = match DomainParticipant.open(rt_opts(27), move no_peers_b) {
+            .Ok(p) => p,
+            .Err(m) => {
+                assert m == ""
+                return
+            },
+        }
+        defer DomainParticipant.close(move b)
+        a.core.peers.push(b.core.metatraffic)
+        b.core.peers.push(a.core.metatraffic)
+        let qos = Qos.with_deadline(typed_qos(), 400_000_000)
+        let publisher = a.create_publisher()
+        let writer = match publisher.create_writer<Echo>(mut a, move Topic.new<Echo>(move "rt-listener"), qos) {
+            .Ok(w) => w,
+            .Err(m) => {
+                assert m == ""
+                return
+            },
+        }
+        let subscriber = b.create_subscriber()
+        let reader = match subscriber.create_reader<Echo>(mut b, move Topic.new<Echo>(move "rt-listener"), qos) {
+            .Ok(r) => r,
+            .Err(m) => {
+                assert m == ""
+                return
+            },
+        }
+        announce_and_answer(mut a, mut b)
+        let wa = DomainParticipant.wait_for_writer(mut a, writer, 5_000_000_000)
+        let rb = DomainParticipant.wait_for_reader(mut b, reader, 5_000_000_000)
+        assert (if wa { 1u64 } else { 0 }) * 1u64 == 1u64
+        assert (if rb { 1u64 } else { 0 }) * 2u64 == 2u64
+        send_echo(mut a, writer, echo(1))
+        // The polls after the write tell A's listener of the match and the deadline misses of
+        // the three periods 1.3 s covers; the codes come back added up: 19 for the match, 9
+        // per miss.
+        pump_both(mut a, mut b, 1_300_000_000)
+        let acks = a.core.stats.listener_acks
+        assert acks == 19 + 9 + 9 + 9
+        // Another period, another miss told of.
+        pump_both(mut a, mut b, 400_000_000)
+        assert a.core.stats.listener_acks == acks + 9
+        // B has no listener: its statuses keep their changes for the accessors.
+        let r = policy_count(move DomainParticipant.requested_deadline_missed<Echo>(mut b, reader))
+        assert r.total_count >= 2 && r.total_count_change == r.total_count
+    }
+}

@@ -1,0 +1,253 @@
+// CONDITIONS AND THE WAITSET (DDS 1.4 §§ 2.2.2.1.6–9, 2.2.2.5.8, 2.2.4.4, 2.2.4.5): a status
+// condition fires while what one of its enabled statuses counts stands unread, a read condition
+// fires while the reader holds a sample that fits its masks, a guard condition is the
+// application's own switch, and the waitset answers with every condition fired at the
+// participant's state. `drain_events` is what a listener would be told of.
+
+fn dead_qos() -> blood_dds.Qos {
+    blood_dds.Qos.with_deadline(ok_q(move blood_dds.Qos.with_depth(blood_dds.Qos.reliable(), 8)), one_second())
+}
+
+fn live_qos() -> blood_dds.Qos {
+    blood_dds.Qos.with_liveliness(ok_q(move blood_dds.Qos.with_depth(blood_dds.Qos.reliable(), 8)), .MANUAL_BY_TOPIC, one_second())
+}
+
+fn not_read_masks() -> blood_dds.ReadMasks {
+    blood_dds.ReadMasks { sample_not_read: true, sample_read: false, view_new: true, view_not_new: true, instance_alive: true, instance_disposed: true, instance_no_writers: true }
+}
+
+fn read_masks() -> blood_dds.ReadMasks {
+    blood_dds.ReadMasks { sample_not_read: false, sample_read: true, view_new: true, view_not_new: true, instance_alive: true, instance_disposed: true, instance_no_writers: true }
+}
+
+fn disposed_masks() -> blood_dds.ReadMasks {
+    blood_dds.ReadMasks { sample_not_read: true, sample_read: true, view_new: true, view_not_new: true, instance_alive: false, instance_disposed: true, instance_no_writers: false }
+}
+
+fn none_masks() -> blood_dds.ReadMasks {
+    blood_dds.ReadMasks { sample_not_read: false, sample_read: false, view_new: true, view_not_new: true, instance_alive: true, instance_disposed: true, instance_no_writers: true }
+}
+
+test "a guard condition answers as soon as it stands true, and no more once it is down; an unattached index detaches with the precondition not met" {
+    let l = pair_lab(blood_dds.Qos.reliable())
+    let ws = blood_dds.WaitSet.new()
+    let g = ws.attach_guard()
+    assert ws.fired(l.b).len() == 0
+    ws.set_guard(g, true)
+    let hits = ws.fired(l.b)
+    assert hits.len() == 1
+    match hits[0] {
+        .Guard { index } => assert index == g,
+        _ => assert false,
+    }
+    ws.set_guard(g, false)
+    assert ws.fired(l.b).len() == 0
+    // A guard on an index that holds none: nothing.
+    ws.set_guard(g + 1, true)
+    assert ws.fired(l.b).len() == 0
+    // Detaching works, and an index with nothing attached is refused.
+    let g2 = ws.attach_guard()
+    assert ws.detach(g2) is .Ok
+    assert ws.detach(g2) is .Err
+    let (n, guards) = ws.conditions()
+    assert n == 1 && guards == 1
+}
+
+test "a status condition on the reader fires on DATA_AVAILABLE until a take collects the samples, and only the enabled statuses wake it" {
+    let l = discovered(blood_dds.Qos.reliable())
+    let ws = blood_dds.WaitSet.new()
+    let k = ws.attach_status(l.r, [blood_dds.StatusKind.DataAvailable])
+    assert ws.fired(l.b).len() == 0
+    send_all(mut l.net, 1, a_write(mut l, 1))
+    pump(mut l)
+    let hits = ws.fired(l.b)
+    assert hits.len() == 1
+    match hits[0] {
+        .Status { index, kind } => {
+            assert index == k
+            assert kind == blood_dds.StatusKind.DataAvailable
+        },
+        _ => assert false,
+    }
+    // It stands true until the status is read: a take collects the samples and lowers it.
+    assert ws.fired(l.b).len() == 1
+    let _ = ok_samples(move blood_dds.Participant.take(mut l.b, l.r))
+    assert ws.fired(l.b).len() == 0
+    // Another sample raises it again.
+    send_all(mut l.net, 1, a_write(mut l, 2))
+    pump(mut l)
+    assert ws.fired(l.b).len() == 1
+    // A condition sensitive to the deadline alone does not wake for data.
+    let ws2 = blood_dds.WaitSet.new()
+    ws2.attach_status(l.r, [blood_dds.StatusKind.RequestedDeadlineMissed])
+    assert ws2.fired(l.b).len() == 0
+}
+
+test "a status condition wakes for the deadline missed, the liveliness lost and the matches, and drain_events tells of each change once" {
+    let l = keyed_discovered(dead_qos())
+    let t0 = l.net.now_ns
+    send_all(mut l.net, 1, a_write_keyed(mut l, 7, 1))
+    pump(mut l)
+    // The match counted: the events tell of it — with the liveliness the match stands for and
+    // the data after them.
+    let events = blood_dds.drain_events(mut l.b)
+    assert events.len() == 3
+    let said_data = false
+    let said_lively = false
+    let said_matched = false
+    for ev in events {
+        match ev {
+            .DataAvailable { reader } => {
+                assert reader == l.r
+                said_data = true
+            },
+            .LivelinessChanged { reader, status } => {
+                assert reader == l.r
+                assert status.alive_count == 1 && status.alive_count_change == 1
+                said_lively = true
+            },
+            .SubscriptionMatched { reader, status } => {
+                assert reader == l.r
+                assert status.current_count == 1 && status.current_count_change == 1
+                said_matched = true
+            },
+            _ => (),
+        }
+    }
+    assert said_data && said_lively && said_matched
+    // Read once: nothing pending.
+    assert blood_dds.drain_events(mut l.b).len() == 0
+    // A deadline period of silence wakes the deadline status on the reader and on the writer.
+    fire(mut l, t0 + one_second())
+    pump(mut l)
+    let ws = blood_dds.WaitSet.new()
+    ws.attach_status(l.r, [blood_dds.StatusKind.RequestedDeadlineMissed])
+    assert ws.fired(l.b).len() == 1
+    let wws = blood_dds.WaitSet.new()
+    wws.attach_status(l.w, [blood_dds.StatusKind.OfferedDeadlineMissed])
+    assert wws.fired(l.a).len() == 1
+    // The events name the miss, with the instance; the next drain has none.
+    let events = blood_dds.drain_events(mut l.b)
+    assert events.len() == 1
+    match events[0] {
+        .RequestedDeadlineMissed { reader, status } => {
+            assert reader == l.r
+            assert status.total_count == 1 && blood_dds.same_hash(handle_of(status), ty_hash(7))
+        },
+        _ => assert false,
+    }
+    assert blood_dds.drain_events(mut l.b).len() == 0
+    // The statuses are readable too, with the change the read resets.
+    let r = blood_dds.Participant.subscription_matched(mut l.b, l.r)
+    match r {
+        .Ok(m) => assert m.current_count == 1 && m.current_count_change == 0,
+        .Err(msg) => assert msg == "",
+    }
+    let w = blood_dds.Participant.publication_matched(mut l.a, l.w)
+    match w {
+        .Ok(m) => assert m.current_count == 1,
+        .Err(msg) => assert msg == "",
+    }
+    // A MANUAL_BY_TOPIC writer owes its first assert within a lease of its creation: discovery
+    // itself outlives that lease, so the condition stands fired already, until it is read.
+    let live = discovered(live_qos())
+    let lws = blood_dds.WaitSet.new()
+    lws.attach_status(live.w, [blood_dds.StatusKind.LivelinessLost])
+    assert lws.fired(live.a).len() == 1
+    // The change is what fires: told of once, the condition is down. With it, the match the
+    // discovery made is told of too.
+    let events = blood_dds.drain_events(mut live.a)
+    assert events.len() == 2
+    let said_lost = false
+    let said_matched = false
+    for ev in events {
+        match ev {
+            .LivelinessLost { writer, status } => {
+                assert writer == live.w
+                assert status.total_count == 1
+                said_lost = true
+            },
+            .PublicationMatched { writer, status } => {
+                assert writer == live.w
+                assert status.current_count == 1
+                said_matched = true
+            },
+            _ => (),
+        }
+    }
+    assert said_lost && said_matched
+    assert lws.fired(live.a).len() == 0
+    // A write asserts the writer for another lease; letting it pass counts one more loss.
+    send_all(mut live.net, 1, a_write(mut live, 1))
+    pump(mut live)
+    fire(mut live, live.net.now_ns + one_second())
+    pump(mut live)
+    assert lws.fired(live.a).len() == 1
+}
+
+test "a read condition fires while a sample of its masks waits, and read and take with masks collect only what fits" {
+    let l = keyed_discovered(blood_dds.Qos.reliable())
+    send_all(mut l.net, 1, a_write_keyed(mut l, 7, 1))
+    pump(mut l)
+    let ws = blood_dds.WaitSet.new()
+    ws.attach_read(l.r, not_read_masks())
+    assert ws.fired(l.b).len() == 1
+    // Read with the NOT_READ masks collects the sample and marks it READ: the NOT_READ
+    // condition goes down, the READ one up.
+    let got = match blood_dds.Participant.read_w_condition(mut l.b, l.r, not_read_masks()) {
+        .Ok(s) => s,
+        .Err(msg) => {
+            assert msg == ""
+            []
+        },
+    }
+    assert got.len() == 1 && got[0].read
+    assert ws.fired(l.b).len() == 0
+    let ws2 = blood_dds.WaitSet.new()
+    ws2.attach_read(l.r, read_masks())
+    assert ws2.fired(l.b).len() == 1
+    // A second sample raises the NOT_READ condition again; take with it collects the new
+    // sample alone, leaving the READ one for the READ condition.
+    send_all(mut l.net, 1, a_write_keyed(mut l, 8, 2))
+    pump(mut l)
+    assert ws.fired(l.b).len() == 1
+    let got = match blood_dds.Participant.take_w_condition(mut l.b, l.r, not_read_masks()) {
+        .Ok(s) => s,
+        .Err(msg) => {
+            assert msg == ""
+            []
+        },
+    }
+    assert got.len() == 1 && blood_dds.same_hash(handle_of_hash(got[0]), ty_hash(8))
+    assert ws.fired(l.b).len() == 0
+    assert ws2.fired(l.b).len() == 1
+    // A mask with neither sample state accepts nothing and fires never.
+    let ws3 = blood_dds.WaitSet.new()
+    ws3.attach_read(l.r, none_masks())
+    assert ws3.fired(l.b).len() == 0
+    // A dispose queues the key-only change: the DISPOSED masks fire, and what they take
+    // carries the state and no data.
+    send_all(mut l.net, 1, ok_sends(move l.a.dispose(l.w, ty_hash(8), ty_key(8))))
+    pump(mut l)
+    let ws4 = blood_dds.WaitSet.new()
+    ws4.attach_read(l.r, disposed_masks())
+    assert ws4.fired(l.b).len() == 1
+    let got = match blood_dds.Participant.take_w_condition(mut l.b, l.r, disposed_masks()) {
+        .Ok(s) => s,
+        .Err(msg) => {
+            assert msg == ""
+            []
+        },
+    }
+    assert got.len() == 1
+    assert got[0].instance_state == blood_dds.INSTANCE_NOT_ALIVE_DISPOSED
+    assert got[0].kind == blood_rtps.CHANGE_DISPOSE
+}
+
+/// The key hash of a sample's instance, all zeros when it names none.
+fn handle_of_hash(s: blood_dds.RawSample) -> [u8; 16] {
+    match s.key_hash {
+        .Some(h) => h,
+        .None => [0u8; 16],
+    }
+}
