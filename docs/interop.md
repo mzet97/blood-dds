@@ -350,3 +350,49 @@ through an interface it did not enable (`handle_spdp_alive` → `accept_packet_f
 creates a proxy participant in the publisher, and its next multicast announcement comes 30 s
 later, past the subscriber's timeout. Packets addressed to `10.255.255.254` are delivered on
 `lo`, which CycloneDDS accepts; with that interface the same run passes.
+
+## M4 — o ciclo de vida com chave contra o CycloneDDS (casos G', L1 e L2)
+
+O contrato do M4 (`KeyedTestMessage`, um `@key long id` e um `long value`) põe as instâncias
+pelo mesmo ciclo nos dois sentidos: as amostras 1..N vivas (valor id·10), dispose da instância 2,
+uma escrita nova da 2 — renascida, uma geração mais velha —, dispose da 3 e unregister da 3, e o
+marcador id −1. O que cada lado observa é o que a sua API expõe:
+
+- **L1 — escritor Blood, leitor CycloneDDS** (`run-m4.sh case-l1`): o leitor Rust vê as amostras
+  vivas e, na renascida da 2, `disposed_generation_count` = 1 — a prova de que o dispose atravessou
+  o fio e virou estado de instância no par. Publisher exit 0, subscriber exit 0.
+- **L2 — escritor CycloneDDS, leitor Blood** (`run-m4.sh case-l2`): o leitor Blood vê tudo: as
+  mudanças de estado chegam como amostras sem valor nomeando a instância (dispose da 2, dispose da
+  3, unregister da 3 — **dispose domina**: uma instância já descartada continua
+  NOT_ALIVE_DISPOSED após o unregister simples, § 2.2.2.5.1.3), a renascida da 2 com
+  `disposed_generation_count` 1 e o marcador. Exit 0 dos dois lados.
+- **G' — Blood para Blood** (`run-m4.sh case-g`), o mesmo contrato antes do par estrangeiro.
+
+O trace mais fino do CycloneDDS durante o L1 (`run-m4.sh trace`) registra o que o par vê na
+descoberta: o conjunto de endpoints embutidos do participante Blood — `bes c3f`, os endpoints do
+Writer Liveliness Protocol inclusos — e a liveliness que os dois lados anunciam (o Blood,
+infinita nos endpoints de usuário e de 20 s no participante; o CycloneDDS, 10 s no participante e
+100 s nos leitores embutidos). Nenhuma escrita descartada por falta de payload.
+
+### O que o caso L revelou (e corrigiu)
+
+1. **`PID_STATUS_INFO` de um octeto** (FIX-01, ENV-29): o StatusInfo_t da norma é um `u32` de
+   quatro octetos com as flags no **último** (§ 9.6.4.9); o CycloneDDS o lê sempre big-endian
+   (`ddsrt_fromBE4u`, `ddsi_plist.c`). Nosso valor de um octeto não disse nada a ele: cada dispose
+   e cada unregister chegou como uma escrita comum com a flag K e sem carga de dados — "write
+   without proper payload (data_smhdr_flags 0xb)" — e foi descartado. Corrigido no `blood-rtps`
+   0.4.0; o trace depois da correção registra zero descartes e a geração 1 na renascida.
+2. **Fração de `Duration_t`** (FIX-02): lida com truncamento, 400 ms voltava do fio como
+   399 999 999 ns, e um escritor e um leitor com o **mesmo** DEADLINE se recusavam em sockets
+   reais — a oferta um nanosegundo acima do pedido. Arredondamento ao nanosegundo mais próximo;
+   política que vai e volta é o valor que saiu.
+
+### Semânticas divergentes registradas (sem correção de lado nenhum)
+
+- **Reclaim de instância**: uma instância sem writers e sem amostras na fila pode ser
+  reivindicada pelo leitor Blood; o CycloneDDS mantém a linha. Consequência prática no contrato:
+  a instância 3 não é escrita de novo após o unregister — uma vida nova depois do reclaim
+  recomeçaria as gerações em zero, e nada de normativo se perde.
+- **Amostras sem valor na API Rust de alto nível**: `take`/`take_next` do `cyclonedds-rust`
+  descartam as amostras de mudança de estado (valid_data false); por isso o L1 prova o dispose
+  pelas gerações da renascida, e o L2, que lê com a API Blood, vê as mudanças nomeadas.
