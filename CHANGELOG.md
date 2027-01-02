@@ -73,6 +73,37 @@ statuses they count — the M4 work in progress.
   `with_liveliness`, `with_lifespan`; a duration of 0 means infinite, and `duration_text` names
   one as the norm's defaults read.
 
+### Added (conditions and the WaitSet, DDS 1.4 §§ 2.2.2.1.6–9, 2.2.2.5.8, 2.2.4.4–5)
+- `StatusKind` and the statuses behind it: SUBSCRIPTION_MATCHED and PUBLICATION_MATCHED (how
+  many endpoints of the other kind are matched, and the change since the status was read —
+  `Participant.subscription_matched` / `publication_matched`), REQUESTED and
+  OFFERED_INCOMPATIBLE_QOS (`Participant.requested_incompatible_qos` /
+  `offered_incompatible_qos`), and DATA_AVAILABLE's flag on a reader — up with every sample
+  queued, down after a read or a take collects them.
+- The WaitSet (`waitset.blood`): a GuardCondition (the application's own switch, the trigger
+  value `WaitSet.set_guard` sets), a StatusCondition on an endpoint for a list of `StatusKind`
+  (empty means every status this release counts), and a ReadCondition on a reader through
+  `ReadMasks` — the sample, view and instance states it accepts. `WaitSet.attach_*` returns the
+  index that names the condition, `WaitSet.detach` takes it off (the precondition not met for
+  an index with nothing), `WaitSet.fired` answers pure with every condition whose trigger_value
+  stands TRUE (§ 2.2.4.4), and `DomainParticipant.wait` pumps the participant between two looks
+  — datagrams, timers, statuses — and answers the fired ones, or the timeout as its error.
+- `read_w_condition` and `take_w_condition` (§ 2.2.2.5.8), core and typed: only the samples the
+  masks accept — a read marks them READ and leaves them, a take removes them; the fired
+  question reads the instance a sample belongs to as it stands now, without the collection's
+  side effects.
+- The listener of § 2.2.4.3: `Options.listener` and `DomainParticipant.set_listener` take a
+  stored function — the language's law is that it captures nothing, so it takes the event
+  (`ListenerEvent`: the endpoint and the status as it stood) and answers whatever it pleases;
+  the participant adds the answers up in `stats.listener_acks`. It is told after each poll;
+  without one the changes stand for the status accessors, the WaitSet and `poll_events`, which
+  returns the changes read. (Per § 2.2.4.6 the application chooses one mechanism per status;
+  with a listener set, the WaitSet sees nothing of a change the listener consumed.)
+- Tests (5 more, 84 in all): `condition_tests.blood` (4, sim) and the listener on real sockets —
+  guard on and off, DATA_AVAILABLE until a take, the deadline missed and the liveliness lost
+  waking their statuses, matches told of once, masks filtering read and take, and the codes a
+  listener answers added up.
+
 ### Fixed
 - A `Duration_t` fraction read back truncated to the nanosecond below — 400 ms is
   1717986918.4 units of 2^-32 — so a writer and a reader with the same deadline refused each
