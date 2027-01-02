@@ -15,11 +15,13 @@ Built on three reusable Blood packages, each written for this project and publis
 
 ## Status
 
-Pre-alpha, milestone **M3** done: two Blood programs discover each other (SPDP by unicast),
-match (SEDP), exchange typed samples reliably or best-effort, survive a peer that restarts
-under a new GUID, exchange samples too large for one datagram (`DATA_FRAG`, re-assembly, repair
-fragment by fragment) and serve a reader that arrives late from a TRANSIENT_LOCAL writer's
-history; the same programs do all of this with CycloneDDS 0.11 in both directions.
+Pre-alpha, milestone **M4** done: everything M3 did — discovery, matching, reliable and
+best-effort typed samples, restart under a new GUID, `DATA_FRAG` with repair, TRANSIENT_LOCAL
+late readers — plus keyed types with instances and their states (`dispose`, `unregister`,
+generation counts, KeyHash by `KeyWriter`), the timed policies `DEADLINE`, `LIVELINESS` (with
+the Writer Liveliness Protocol of RTPS 2.5 § 8.4.13) and `LIFESPAN`, the communication statuses
+with their changes readable, conditions and a `WaitSet`, and a capture-free listener. The keyed
+lifecycle crosses the wire with CycloneDDS 0.11 in both directions, and so does everything else.
 Nothing here is a conformance claim: requirement-by-requirement evidence lives in
 [docs/conformance.md](docs/conformance.md), the interop matrix in [docs/interop.md](docs/interop.md),
 the current state in [STATUS.md](STATUS.md).

@@ -23,9 +23,13 @@ octetos da § 9.6.4.9 (um octeto era ilegível ao CycloneDDS, que descartava tod
 truncamento, escritor e leitor com o mesmo DEADLINE se recusavam em sockets reais). Evidências:
 `docs/evidence/m4-*.log` (gate, lab, build, case-g, case-l1, case-l2, trace, audit).
 
-Publicação: `blood-rtps` **v0.4.0** (`af20d4b`) e `blood-dds` **v0.3.0** — tag local criada; o
-empurrão ao GitHub, o consumidor limpo por tag e o formulário do blood.so são o que falta no
-M4-e (`run-m4.sh publish`).
+Publicação (PUB-04 em PASS): `blood-rtps` **v0.4.0** (`af20d4b`) e `blood-dds` **v0.3.0**
+(`0789b93` + evidências até `54f1de2`) no GitHub por tag; `run-m4.sh publish` passa — um
+consumidor limpo adiciona os quatro pacotes por tag do GitHub, trava (`blood pkg lock`, 3
+dependências verificadas), `blood check`/`blood lint` 0, constrói e troca uma amostra **com
+chave** entre dois participantes (`sensor=3 centi_celsius=205 ALIVE`,
+KeyHash `00000003…`) — `docs/evidence/m4-publish.log`. As páginas do blood.so continuam no ar
+(200); a revisão com as tags novas depende da checagem horária do diretório (pendência do dono).
 
 Estado do BloodDDS em 2026-12-30, 19h30 (horário de Brasília). Este arquivo é o primeiro a ser
 lido ao retomar: ele diz o que está verificado, o que mudou, o que falhou de forma reproduzível,
@@ -203,12 +207,16 @@ ordem de chegada entre sockets nem em rajada dentro de um mesmo socket (ENV-18, 
 
 ## Testes restantes
 
-No M4: o `publish` do `run-m4.sh` (precisa das tags empurradas ao GitHub). Nenhuma linha de
-`docs/conformance.md` está em FAIL; o Caso D do M2 continua PARTIAL por ENV-21 (ação do dono).
+No M4: nenhum — todas as linhas de `docs/conformance.md` estão em PASS (o Caso D do M2 segue
+PARTIAL por ENV-21, ação do dono; a revisão das páginas do blood.so é checagem horária do
+diretório).
 
 ## Próximo comando útil
 
-Fechar o **M4-e**: empurrar `blood-rtps` v0.4.0 e `blood-dds` v0.3.0 ao GitHub (git pelo lado
-Windows), rodar `bash docs/evidence/run-m4.sh publish` (consumidor limpo por tag), conferir as
-páginas do blood.so, e começar o **M5** — `blood_idl` (lexer/parser do subconjunto IDL 4.2),
-gerador em `blood-dds/tools`, XCDR2 no `blood_cdr`, descoberta de tipos por etapas.
+M4-e fechado. Começar o **M5** — `blood_idl` em `D:\TI\gitlood-idl` (lexer/parser do
+subconjunto IDL 4.2: module, struct, enum, typedef, primitivos, bounded string, sequence,
+`@key`, `@final/@appendable/@mutable`), o gerador em `blood-dds/tools` emitindo `.blood` com
+`impl TypeSupport`, XCDR2 no `blood_cdr` (DHEADER/EMHEADER; final compatível com XCDR1) e a
+descoberta de tipos por etapas (`PID_TYPE_INFORMATION` mínimo, TypeLookup); comparar com o IDLC
+do CycloneDDS. Tag prevista: `blood-idl` v0.1.0 (publicar+submeter), `blood-cdr` v0.2.0,
+`blood-dds` v0.4.0.
