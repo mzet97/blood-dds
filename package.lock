@@ -2,27 +2,27 @@ Lock {
   deps: [
     LockedDep {
       name: "blood_cdr"
-      url: "file:///mnt/d/TI/git/blood-cdr"
+      url: "https://github.com/mzet97/blood-cdr"
       version: "0.1.1"
-      ref: "refs/heads/main"
+      ref: "refs/tags/v0.1.1"
       commit: "f8ea2f463566809a5fde30686d2c30b55bc75e97"
       hash: "blake3:1c37fd662ec431cfaa0d218b023385eb11d60dd404664b90c0511c7544bef6ed"
     }
     LockedDep {
       name: "blood_rtps"
-      url: "file:///mnt/d/TI/git/blood-rtps"
+      url: "https://github.com/mzet97/blood-rtps"
       version: "0.3.0"
-      ref: "refs/heads/main"
+      ref: "refs/tags/v0.4.0"
       commit: "af20d4ba49a4c76a53691922b428436a3cfffdf6"
       hash: "blake3:7f2c796f195147d743924191f1e9c4959105f8edc9050471df1c541734d98a42"
     }
     LockedDep {
       name: "blood_udp"
-      url: "file:///mnt/d/TI/git/blood-udp"
+      url: "https://github.com/mzet97/blood-udp"
       version: "0.2.0"
-      ref: "refs/heads/main"
-      commit: "a089512f3fcf7b275c45a69f15e3698e69748234"
-      hash: "blake3:13fbddeb897838581eec169888ec55202c6b5c2293bd6c5276d2cce18dc22129"
+      ref: "refs/tags/v0.2.0"
+      commit: "bebf8b2d53afe1bb0fbb3c584e1e1200b013e0bf"
+      hash: "blake3:b06fc9ec74201b9c34dd514818ae7bc595a667020c6e38a997e82eae85bfff85"
       caps: [.Clock, .Net]
     }
   ]

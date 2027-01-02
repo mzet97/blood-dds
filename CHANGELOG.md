@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [SemVer](https://semver.org/).
 
-## [Unreleased]
+## [0.3.0] - 2027-01-02
 
 Keys, instance states and the timed policies (`Deadline`, `Liveliness`, `Lifespan`), with the
 statuses they count — the M4 work in progress.
@@ -72,6 +72,8 @@ statuses they count — the M4 work in progress.
 - `Qos` gained `deadline_ns`, `liveliness`, `lease_ns`, `lifespan_ns` with `with_deadline`,
   `with_liveliness`, `with_lifespan`; a duration of 0 means infinite, and `duration_text` names
   one as the norm's defaults read.
+
+[0.3.0]: https://github.com/mzet97/blood-dds/releases/tag/v0.3.0
 
 ### Added (conditions and the WaitSet, DDS 1.4 §§ 2.2.2.1.6–9, 2.2.2.5.8, 2.2.4.4–5)
 - `StatusKind` and the statuses behind it: SUBSCRIPTION_MATCHED and PUBLICATION_MATCHED (how
