@@ -1,0 +1,313 @@
+namespace blood_dds
+
+// The timed policies through the typed API, on real sockets (DDS 1.4 §§ 2.2.3.7, 2.2.3.11,
+// 2.2.3.16): what the statuses say once the clock has run, with the adapter's own timer — the
+// wait ends at the next due time, so each count is made when its time comes.
+
+fn policy_count(move r: Result<StatusCount, str>) -> StatusCount {
+    match r {
+        .Ok(s) => s,
+        .Err(m) => {
+            assert m == ""
+            StatusCount { total_count: 0, total_count_change: 0, last_instance_handle: .None }
+        },
+    }
+}
+
+fn policy_changed(move r: Result<LivelinessChanged, str>) -> LivelinessChanged {
+    match r {
+        .Ok(s) => s,
+        .Err(m) => {
+            assert m == ""
+            LivelinessChanged { alive_count: 0, not_alive_count: 0, alive_count_change: 0, not_alive_count_change: 0, last_publication_handle: no_guid() }
+        },
+    }
+}
+
+/// Writes one echo; a failure fails the test.
+fn send_echo(mut p: DomainParticipant, writer: DataWriter<Echo>, value: Echo) needs { std.sys.Net } {
+    match DomainParticipant.write<Echo>(mut p, writer, value) {
+        .Ok(_) => (),
+        .Err(m) => assert m == "",
+    }
+}
+
+/// Pumps `a` and `b` until `ns` pass: a poll of at most 20 ms each, in turn — less, when a
+/// timer of theirs is due sooner.
+fn pump_both(mut a: DomainParticipant, mut b: DomainParticipant, ns: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let until = std.sys.Clock.now() + ns
+    while std.sys.Clock.now() < until {
+        match a.poll(.Some(20_000_000)) {
+            .Ok(_) => (),
+            .Err(m) => assert m == "",
+        }
+        match b.poll(.Some(20_000_000)) {
+            .Ok(_) => (),
+            .Err(m) => assert m == "",
+        }
+    }
+}
+
+test "DEADLINE on real sockets: a reader expecting a sample every 400 ms counts a miss for every period the writer stays silent after a sample, and the writer its own; a write starts the count over (§ 2.2.3.7)" {
+    provide { std.sys.Host } {
+        let no_peers_a: Vec<blood_rtps.Locator> = []
+        let a = match DomainParticipant.open(rt_opts(24), move no_peers_a) {
+            .Ok(p) => p,
+            .Err(m) => {
+                assert m == ""
+                return
+            },
+        }
+        defer DomainParticipant.close(move a)
+        let no_peers_b: Vec<blood_rtps.Locator> = []
+        let b = match DomainParticipant.open(rt_opts(25), move no_peers_b) {
+            .Ok(p) => p,
+            .Err(m) => {
+                assert m == ""
+                return
+            },
+        }
+        defer DomainParticipant.close(move b)
+        a.core.peers.push(b.core.metatraffic)
+        b.core.peers.push(a.core.metatraffic)
+        let qos = Qos.with_deadline(typed_qos(), 400_000_000)
+        let publisher = a.create_publisher()
+        let writer = match publisher.create_writer<Echo>(mut a, move Topic.new<Echo>(move "rt-deadline"), qos) {
+            .Ok(w) => w,
+            .Err(m) => {
+                assert m == ""
+                return
+            },
+        }
+        let subscriber = b.create_subscriber()
+        let reader = match subscriber.create_reader<Echo>(mut b, move Topic.new<Echo>(move "rt-deadline"), qos) {
+            .Ok(r) => r,
+            .Err(m) => {
+                assert m == ""
+                return
+            },
+        }
+        announce_and_answer(mut a, mut b)
+        let wa = DomainParticipant.wait_for_writer(mut a, writer, 5_000_000_000)
+        let rb = DomainParticipant.wait_for_reader(mut b, reader, 5_000_000_000)
+        assert (if wa { 1u64 } else { 0 }) * 1u64 == 1u64
+        assert (if rb { 1u64 } else { 0 }) * 2u64 == 2u64
+        send_echo(mut a, writer, echo(1))
+        // The first period ends 400 ms after the sample; a second and a third on, three passed.
+        pump_both(mut a, mut b, 1_300_000_000)
+        let r = policy_count(move DomainParticipant.requested_deadline_missed<Echo>(mut b, reader))
+        assert r.total_count >= 2 && r.total_count_change == r.total_count
+        assert r.last_instance_handle is .None
+        let w = policy_count(move DomainParticipant.offered_deadline_missed<Echo>(mut a, writer))
+        assert w.total_count >= 2 && w.total_count_change == w.total_count
+        // Reading the status resets its change, not its total.
+        let again = policy_count(move DomainParticipant.requested_deadline_missed<Echo>(mut b, reader))
+        assert again.total_count == r.total_count && again.total_count_change == 0
+        // A write starts the period over: nothing in the 200 ms after it.
+        send_echo(mut a, writer, echo(2))
+        pump_both(mut a, mut b, 200_000_000)
+        let after = policy_count(move DomainParticipant.requested_deadline_missed<Echo>(mut b, reader))
+        assert after.total_count == again.total_count
+        let after_w = policy_count(move DomainParticipant.offered_deadline_missed<Echo>(mut a, writer))
+        assert after_w.total_count == w.total_count
+    }
+}
+
+test "LIVELINESS MANUAL_BY_TOPIC on real sockets: half a second after the match a writer nobody asserts is not alive on its reader and counts a loss; asserting every 200 ms makes it alive again and keeps it so (§ 2.2.3.11)" {
+    provide { std.sys.Host } {
+        let no_peers_a: Vec<blood_rtps.Locator> = []
+        let a = match DomainParticipant.open(rt_opts(16), move no_peers_a) {
+            .Ok(p) => p,
+            .Err(m) => {
+                assert m == ""
+                return
+            },
+        }
+        defer DomainParticipant.close(move a)
+        let no_peers_b: Vec<blood_rtps.Locator> = []
+        let b = match DomainParticipant.open(rt_opts(17), move no_peers_b) {
+            .Ok(p) => p,
+            .Err(m) => {
+                assert m == ""
+                return
+            },
+        }
+        defer DomainParticipant.close(move b)
+        a.core.peers.push(b.core.metatraffic)
+        b.core.peers.push(a.core.metatraffic)
+        let qos = Qos.with_liveliness(typed_qos(), .MANUAL_BY_TOPIC, 500_000_000)
+        let publisher = a.create_publisher()
+        let writer = match publisher.create_writer<Echo>(mut a, move Topic.new<Echo>(move "rt-manual-topic"), qos) {
+            .Ok(w) => w,
+            .Err(m) => {
+                assert m == ""
+                return
+            },
+        }
+        let subscriber = b.create_subscriber()
+        let reader = match subscriber.create_reader<Echo>(mut b, move Topic.new<Echo>(move "rt-manual-topic"), qos) {
+            .Ok(r) => r,
+            .Err(m) => {
+                assert m == ""
+                return
+            },
+        }
+        announce_and_answer(mut a, mut b)
+        let wa = DomainParticipant.wait_for_writer(mut a, writer, 5_000_000_000)
+        let rb = DomainParticipant.wait_for_reader(mut b, reader, 5_000_000_000)
+        assert (if wa { 1u64 } else { 0 }) * 1u64 == 1u64
+        assert (if rb { 1u64 } else { 0 }) * 2u64 == 2u64
+        // Nobody asserts: the lease ended at the match's half second. The status counts the
+        // match and its end, and the writer one loss.
+        pump_both(mut a, mut b, 1_200_000_000)
+        let c = policy_changed(move DomainParticipant.liveliness_changed<Echo>(mut b, reader))
+        assert c.alive_count == 0 && c.not_alive_count == 1
+        assert c.alive_count_change == 0 && c.not_alive_count_change == 1
+        assert c.last_publication_handle == writer.guid
+        let w = policy_count(move DomainParticipant.liveliness_lost<Echo>(mut a, writer))
+        assert w.total_count >= 1
+        // Asserting every 200 ms, for a second: alive again at the first, and no more lost.
+        let rounds: u64 = 0
+        while rounds < 5 {
+            match DomainParticipant.assert_liveliness<Echo>(mut a, writer) {
+                .Ok(_) => (),
+                .Err(m) => assert m == "",
+            }
+            pump_both(mut a, mut b, 200_000_000)
+            rounds += 1
+        }
+        let c = policy_changed(move DomainParticipant.liveliness_changed<Echo>(mut b, reader))
+        assert c.alive_count == 1 && c.not_alive_count == 0
+        assert c.alive_count_change == 1 && c.not_alive_count_change == -1
+        let w = policy_count(move DomainParticipant.liveliness_lost<Echo>(mut a, writer))
+        assert w.total_count_change == 0
+        // Let go: not alive again half a second after the last assert.
+        pump_both(mut a, mut b, 1_200_000_000)
+        let c = policy_changed(move DomainParticipant.liveliness_changed<Echo>(mut b, reader))
+        assert c.alive_count == 0 && c.not_alive_count == 1 && c.alive_count_change == -1
+        let w = policy_count(move DomainParticipant.liveliness_lost<Echo>(mut a, writer))
+        assert w.total_count_change == 1
+    }
+}
+
+test "LIVELINESS AUTOMATIC on real sockets: without a write, the participant asserts for its writer with ParticipantMessageData every 400 ms — faster than the 500 ms lease — and the reader keeps it alive; no loss is counted (§ 2.2.3.11, § 8.4.13)" {
+    provide { std.sys.Host } {
+        let no_peers_a: Vec<blood_rtps.Locator> = []
+        let a = match DomainParticipant.open(rt_opts(18), move no_peers_a) {
+            .Ok(p) => p,
+            .Err(m) => {
+                assert m == ""
+                return
+            },
+        }
+        defer DomainParticipant.close(move a)
+        let no_peers_b: Vec<blood_rtps.Locator> = []
+        let b = match DomainParticipant.open(rt_opts(19), move no_peers_b) {
+            .Ok(p) => p,
+            .Err(m) => {
+                assert m == ""
+                return
+            },
+        }
+        defer DomainParticipant.close(move b)
+        a.core.peers.push(b.core.metatraffic)
+        b.core.peers.push(a.core.metatraffic)
+        let qos = Qos.with_liveliness(typed_qos(), .AUTOMATIC, 500_000_000)
+        let publisher = a.create_publisher()
+        let writer = match publisher.create_writer<Echo>(mut a, move Topic.new<Echo>(move "rt-automatic"), qos) {
+            .Ok(w) => w,
+            .Err(m) => {
+                assert m == ""
+                return
+            },
+        }
+        let subscriber = b.create_subscriber()
+        let reader = match subscriber.create_reader<Echo>(mut b, move Topic.new<Echo>(move "rt-automatic"), qos) {
+            .Ok(r) => r,
+            .Err(m) => {
+                assert m == ""
+                return
+            },
+        }
+        announce_and_answer(mut a, mut b)
+        let wa = DomainParticipant.wait_for_writer(mut a, writer, 5_000_000_000)
+        let rb = DomainParticipant.wait_for_reader(mut b, reader, 5_000_000_000)
+        assert (if wa { 1u64 } else { 0 }) * 1u64 == 1u64
+        assert (if rb { 1u64 } else { 0 }) * 2u64 == 2u64
+        // Two seconds without a write: alive from the match on.
+        pump_both(mut a, mut b, 2_000_000_000)
+        let c = policy_changed(move DomainParticipant.liveliness_changed<Echo>(mut b, reader))
+        assert c.alive_count == 1 && c.not_alive_count == 0
+        assert c.alive_count_change == 1 && c.not_alive_count_change == 0
+        assert a.core.stats.pmd_sent >= 3 && b.core.stats.pmd_received >= 3
+        let w = policy_count(move DomainParticipant.liveliness_lost<Echo>(mut a, writer))
+        assert w.total_count == 0
+    }
+}
+
+test "LIFESPAN on real sockets: a sample lives 300 ms in the reader's queue and in the writer's history, then is dropped (§ 2.2.3.16)" {
+    provide { std.sys.Host } {
+        let no_peers_a: Vec<blood_rtps.Locator> = []
+        let a = match DomainParticipant.open(rt_opts(20), move no_peers_a) {
+            .Ok(p) => p,
+            .Err(m) => {
+                assert m == ""
+                return
+            },
+        }
+        defer DomainParticipant.close(move a)
+        let no_peers_b: Vec<blood_rtps.Locator> = []
+        let b = match DomainParticipant.open(rt_opts(21), move no_peers_b) {
+            .Ok(p) => p,
+            .Err(m) => {
+                assert m == ""
+                return
+            },
+        }
+        defer DomainParticipant.close(move b)
+        a.core.peers.push(b.core.metatraffic)
+        b.core.peers.push(a.core.metatraffic)
+        let qos = Qos.with_lifespan(typed_qos(), 300_000_000)
+        let publisher = a.create_publisher()
+        let writer = match publisher.create_writer<Echo>(mut a, move Topic.new<Echo>(move "rt-lifespan"), qos) {
+            .Ok(w) => w,
+            .Err(m) => {
+                assert m == ""
+                return
+            },
+        }
+        let subscriber = b.create_subscriber()
+        let reader = match subscriber.create_reader<Echo>(mut b, move Topic.new<Echo>(move "rt-lifespan"), qos) {
+            .Ok(r) => r,
+            .Err(m) => {
+                assert m == ""
+                return
+            },
+        }
+        announce_and_answer(mut a, mut b)
+        let wa = DomainParticipant.wait_for_writer(mut a, writer, 5_000_000_000)
+        let rb = DomainParticipant.wait_for_reader(mut b, reader, 5_000_000_000)
+        assert (if wa { 1u64 } else { 0 }) * 1u64 == 1u64
+        assert (if rb { 1u64 } else { 0 }) * 2u64 == 2u64
+        send_echo(mut a, writer, echo(1))
+        let got = read_when<Echo>(mut b, reader, 1, std.sys.Clock.now() + 5_000_000_000)
+        assert got.len() == 1
+        // The read keeps the sample in the queue. A second one, then 800 ms: both are gone
+        // from the reader — 300 ms after each was written — and from the writer's history.
+        send_echo(mut a, writer, echo(2))
+        pump_both(mut a, mut b, 800_000_000)
+        let none = match DomainParticipant.take<Echo>(mut b, reader) {
+            .Ok(s) => s,
+            .Err(m) => {
+                assert m == ""
+                []
+            },
+        }
+        assert none.len() == 0
+        assert b.core.stats.samples_expired == 2
+        match Participant.endpoint(a.core, writer.guid) {
+            .Some(i) => assert a.core.endpoints[i].writer.history.len() == 0,
+            .None => assert false,
+        }
+    }
+}

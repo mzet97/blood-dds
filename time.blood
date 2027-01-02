@@ -11,12 +11,15 @@ pub const DURATION_INFINITE_SECONDS: i32 = 0x7fffffff
 pub const DURATION_INFINITE_FRACTION: u32 = 0xffffffff
 
 /// The nanoseconds of a Duration_t; 0 for an infinite one, or a negative one, which is no
-/// duration at all.
+/// duration at all. The fraction rounds to the nearest nanosecond, not truncates: a policy
+/// that travels the wire and comes back — 400 ms is 1717986918.4 units of 2^-32 — must read
+/// as the value it was written from, or a writer and a reader with the same period refuse
+/// each other, the offer a whole nanosecond above the request.
 pub fn duration_ns(seconds: i32, fraction: u32) -> u64 {
     if seconds < 0 || seconds >= DURATION_INFINITE_SECONDS {
         return 0
     }
-    seconds.to_u64() * 1000000000 + fraction.to_u64() * 1000000000 / 4294967296
+    seconds.to_u64() * 1000000000 + (fraction.to_u64() * 1000000000 + 2147483648) / 4294967296
 }
 
 /// The Duration_t of `ns` nanoseconds; the infinite value for 0.
