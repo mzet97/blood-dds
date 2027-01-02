@@ -4,6 +4,85 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+Keys, instance states and the timed policies (`Deadline`, `Liveliness`, `Lifespan`), with the
+statuses they count — the M4 work in progress.
+
+### Added
+- Instances and their states (DDS 1.4 §§ 2.2.2.4.2, 2.2.2.5.1.3, 2.2.2.5.1.8): a keyed type is
+  announced with the WITH_KEY EntityId kinds and matches only its own kind; a write carries
+  `PID_KEY_HASH` (§ 9.6.4.8, the key serialized big-endian and MD5 when longer than sixteen
+  octets) or the reader computes it from the data; the reader keeps `qos.depth` samples per
+  instance, registers instances as samples arrive, and tells ALIVE, NOT_ALIVE_DISPOSED and
+  NOT_ALIVE_NO_WRITERS apart, with the disposed and no-writers generation counts and the ranks
+  of § 2.2.2.5.1.6. A writer registers instances as it writes them and disposes
+  (`Participant.dispose`) or unregisters (`Participant.unregister`) with the STATUS_INFO flags
+  (§ 8.7.4); unregistering a live instance disposes it too, as WRITER_DATA_LIFECYCLE has it by
+  default (§ 2.2.3.21); a writer deleted unregisters everything it wrote; a writer that
+  disappears leaves the instances NOT_ALIVE_NO_WRITERS, alive again at its next write.
+- The typed API of instances: `KeyWriter` for the key holder, `TypeSupport.is_keyed/key/from_key`,
+  `DomainParticipant.register_instance`, `lookup_instance`, `get_key_value`, `dispose`,
+  `unregister_instance`, samples as `Sample<T>` with `SampleInfo`.
+- `DEADLINE` (§ 2.2.3.7), per instance for keyed types and per endpoint for keyless ones: the
+  reader counts a missed period for every one an instance stays without a sample
+  (REQUESTED_DEADLINE_MISSED, `Participant.requested_deadline_missed`), the writer its own
+  (OFFERED_DEADLINE_MISSED, `Participant.offered_deadline_missed`); the counts name the instance
+  missed last, a write starts the period over, a disposed or writer-less instance expects
+  nothing, and the deadline moves on by whole periods.
+- `LIVELINESS` (§ 2.2.3.11): a reader keeps a matched writer alive for its lease after the last
+  sign of it — its data or fragments, a HEARTBEAT with the liveliness flag (§ 8.7.2.2.3), or its
+  participant's ParticipantMessageData — and counts the writers alive and not
+  (LIVELINESS_CHANGED, `Participant.liveliness_changed`); a MANUAL writer that lets its lease
+  pass without asserting counts a loss (LIVELINESS_LOST, `Participant.liveliness_lost`). The
+  Writer Liveliness Protocol (§ 8.4.13): the participant asserts for its AUTOMATIC writers with
+  ParticipantMessageData of the automatic kind every four fifths of the smallest lease among
+  them, and for its MANUAL_BY_PARTICIPANT writers with the manual kind after a write or an
+  assert — no faster than a third of the lease — to every known participant's metatraffic
+  locators; the built-in endpoint set of the announcement says so (0xc3f, bits 10 and 11). A
+  ParticipantMessageData renews the writers of the prefix it names and that sent it (as
+  CycloneDDS reads it), of the kind it names; one disposing withdraws the participant; an SPDP
+  announcement renews the automatic ones. `Participant.assert_writer` asserts one writer — a
+  final HEARTBEAT with the liveliness flag for MANUAL_BY_TOPIC, a ParticipantMessageData for the
+  others; `Participant.assert_participant` asserts every MANUAL_BY_PARTICIPANT writer at once. A
+  writer owes its first assert within a lease of its creation.
+- `LIFESPAN` (§ 2.2.3.16): a writer with a finite lifespan stamps each sample with its source
+  time — an INFO_TS before the DATA, with the first fragment of a large one (§ 8.3.8.9); a
+  source time plus the lifespan later the sample has left the writer's history (a reader asking
+  for it gets a GAP) and the reader's queue (counted in `stats.samples_expired`); a sample that
+  arrives already expired is dropped on arrival. The reader expires by its own topic's lifespan,
+  from the writer's source time through its own wall clock when it carried one, else from the
+  reception.
+- The timed policies in discovery and matching: a SEDP announcement carries PID_DEADLINE,
+  PID_LIVELINESS (kind and lease) and PID_LIFESPAN; a writer serves a reader when it offers a
+  deadline no longer, a liveliness kind no weaker and a lease no longer than the reader requests;
+  a refusal is counted once per remote endpoint in INCOMPATIBLE_QOS and names the policy.
+- `Participant.timer_due`: when the participant's next timer is due — announcement, HEARTBEATs,
+  an answer owed, a ParticipantMessageData, the end of a liveliness lease or a deadline period —
+  so that `poll` waits no longer than that and every count is made when its time comes.
+- The typed API of the policies: `DomainParticipant.requested_deadline_missed`,
+  `offered_deadline_missed`, `liveliness_changed`, `liveliness_lost`, `assert_liveliness` (a
+  writer) and `assert_participant_liveliness`.
+- Tests (33 more, 79 in all): `keys_tests.blood` (11), `qos_tests.blood` (4), `lifespan_tests.blood`
+  (4), `deadline_tests.blood` (2), `liveliness_tests.blood` (4, with the ParticipantMessageData on
+  the wire as CycloneDDS writes it), `time_tests.blood` and the timestamp tests of `blood-rtps`
+  0.4.0, and `typed_policy_tests.blood` (4) with `typed_keys_tests.blood` (4) on real sockets —
+  keyed instances, Deadline, Liveliness (MANUAL_BY_TOPIC, AUTOMATIC through the WLP) and Lifespan
+  through the typed API between two participants.
+- `Qos` gained `deadline_ns`, `liveliness`, `lease_ns`, `lifespan_ns` with `with_deadline`,
+  `with_liveliness`, `with_lifespan`; a duration of 0 means infinite, and `duration_text` names
+  one as the norm's defaults read.
+
+### Fixed
+- A `Duration_t` fraction read back truncated to the nanosecond below — 400 ms is
+  1717986918.4 units of 2^-32 — so a writer and a reader with the same deadline refused each
+  other on real sockets, the writer's offer a whole nanosecond above the reader's request; the
+  read rounds to the nearest nanosecond now, and a policy that travels the wire and comes back
+  is the value it was written from.
+- `poll` waited only for the announcement, the HEARTBEATs and the answers owed; the timers of
+  the policies (leases, deadlines, expirations, the Writer Liveliness Protocol) fired late or
+  never under a quiet adapter — `Participant.timer_due` ends the wait at any of them.
+
 ## [0.2.0] - 2026-12-30
 
 Large data, a late TRANSIENT_LOCAL reader and the answer to a HEARTBEAT after the response
